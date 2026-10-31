@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "desktop-notes"
+version = "2.0.0"
+description = "A dual-mode desktop annotation and notebook app for Windows."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary - free to use" }
+authors = [{ name = "Desktop Notes" }]
+dependencies = [
+    "PySide6-Essentials>=6.8,<7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-qt>=4.4",
+    "ruff>=0.6",
+    "pyinstaller>=6.6",
+    "pillow>=10",
+]
+
+[project.scripts]
+desktop-notes = "desktop_notes.app:run"
+
+[tool.setuptools.packages.find]
+include = ["desktop_notes*"]
+
+[tool.setuptools.package-data]
+desktop_notes = [
+    "resources/*.svg",
+    "resources/*.ico",
+    "resources/*.png",
+    "resources/icons/*.svg",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+qt_api = "pyside6"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+exclude = [".venv", "build", "dist", "artifacts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["desktop_notes"]

@@ -1,0 +1,54 @@
+﻿DESKTOP NOTES — END USER LICENSE AGREEMENT
+桌面笔记 — 最终用户许可协议
+
+Version 2.0.6
+
+1. GRANT OF LICENSE
+Desktop Notes is free of charge. You may install and use the software for
+personal or commercial purposes on any number of computers that you own or
+control.
+
+2. RESTRICTIONS
+The software is proprietary and closed source. You may not:
+  a) copy, distribute, sublicense, rent, lease or sell the software or any
+     part of it, except for backup copies of the installer for your own use;
+  b) modify, translate, reverse engineer, decompile or disassemble the
+     software, except to the extent permitted by applicable law or by the
+     licenses of third-party components listed in THIRD_PARTY_NOTICES.md;
+  c) remove or alter any copyright, trademark or other proprietary notices.
+
+3. THIRD-PARTY COMPONENTS
+The software includes Qt/PySide6 and Python, which are governed by their own
+licenses. See THIRD_PARTY_NOTICES.md and the licenses folder for details and
+for your rights to replace the Qt libraries.
+
+4. DATA AND PRIVACY
+The software does not collect telemetry, does not require an account and does
+not transmit your notes or screen content over the network. All data is stored
+locally in the folder shown in Settings. You are responsible for your own
+backups.
+
+5. NO WARRANTY
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OF THE SOFTWARE.
+
+6. TERMINATION
+This license terminates automatically if you breach any of its terms. On
+termination you must stop using the software and delete all copies.
+
+7. GOVERNING LAW
+This agreement is governed by the laws of the jurisdiction in which the
+distributor resides, without regard to conflict-of-law rules.
+
+---
+
+中文摘要（以英文条款为准）
+
+Desktop Notes 为免费闭源软件，可免费用于个人或商业用途。你不得再分发、
+修改、反向工程或出售本软件；不得移除版权声明。软件不收集遥测数据、不
+需要账号、不联网上传笔记或屏幕内容。软件按“现状”提供，不附带任何明示
+或暗示的担保。第三方组件（Qt/PySide6、Python 等）适用其各自许可，详见
+THIRD_PARTY_NOTICES.md。

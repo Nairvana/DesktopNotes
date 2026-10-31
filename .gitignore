@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local application data
+data/
+artifacts/
+*.log
+
+# PyInstaller / installers
+*.spec.bak
+installer/*.exe
+packaging/Output/
+
+# IDE
+.idea/
