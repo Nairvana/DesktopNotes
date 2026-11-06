@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
+import sys
 
 from PySide6.QtGui import QGuiApplication, QPixmap, QScreen
 
 logger = logging.getLogger("desktop_notes.screenshot")
 
 
+def flush_compositor() -> None:
+    """Wait until DWM has composed the latest window updates."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.dwmapi.DwmFlush()
+    except (AttributeError, OSError):
+        logger.debug("DwmFlush is not available", exc_info=True)
+
+
 def capture_screen(screen: QScreen) -> QPixmap:
     try:
+        flush_compositor()
         pixmap = screen.grabWindow(0)
     except Exception:
         logger.exception("Screen capture failed for %s", screen.name())

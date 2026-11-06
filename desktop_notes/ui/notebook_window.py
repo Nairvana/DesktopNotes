@@ -14,14 +14,18 @@ from PySide6.QtGui import (
     QDesktopServices,
     QIcon,
     QKeySequence,
+    QPainter,
+    QPalette,
     QPixmap,
     QResizeEvent,
     QShortcut,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QDialog,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -45,7 +49,7 @@ from desktop_notes.core.note import Note
 from desktop_notes.core.serializer import DocumentError
 from desktop_notes.core.tools import Tool
 from desktop_notes.i18n import tr
-from desktop_notes.services.exporter import save_pdf, save_png
+from desktop_notes.services.exporter import render_document, save_pdf, save_png
 from desktop_notes.services.notebook_store import (
     PAPER_COLOR,
     NotebookStore,
@@ -55,7 +59,8 @@ from desktop_notes.services.notebook_store import (
 from desktop_notes.services.paths import AppPaths
 from desktop_notes.services.settings import AppSettings
 from desktop_notes.ui.help_dialog import HelpDialog
-from desktop_notes.ui.icons import app_icon, icon
+from desktop_notes.ui.icons import app_icon, icon, pixmap
+from desktop_notes.ui.note_delegate import ROW_HEIGHT, NoteItemDelegate
 from desktop_notes.ui.page_canvas import EditorToolbar, PageCanvas
 from desktop_notes.ui.pickers import TextDialog
 from desktop_notes.ui.theme import icon_color
@@ -73,6 +78,7 @@ class NotebookWindow(QMainWindow):
     message = Signal(str)
     restored = Signal()
     eraser_mode_changed = Signal(str)
+    quit_requested = Signal()
 
     def __init__(
         self,
@@ -126,27 +132,33 @@ class NotebookWindow(QMainWindow):
     def _build_ui(self) -> None:
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(1)
         self.setCentralWidget(self.splitter)
 
         library = QWidget(self)
         library.setObjectName("libraryPane")
-        library.setMinimumWidth(230)
-        library.setMaximumWidth(340)
+        library.setMinimumWidth(238)
+        library.setMaximumWidth(350)
         lib_layout = QVBoxLayout(library)
-        lib_layout.setContentsMargins(12, 12, 12, 12)
+        lib_layout.setContentsMargins(12, 10, 12, 10)
         lib_layout.setSpacing(8)
 
-        header = QHBoxLayout()
-        title = QLabel(tr("All notes"), library)
-        title.setObjectName("libraryTitle")
-        header.addWidget(title)
-        header.addStretch(1)
-        self.count_label = QLabel("", library)
-        self.count_label.setObjectName("emptyHint")
-        header.addWidget(self.count_label)
-        lib_layout.addLayout(header)
+        section_strip = QFrame(library)
+        section_strip.setObjectName("sectionStrip")
+        section_layout = QHBoxLayout(section_strip)
+        section_layout.setContentsMargins(0, 2, 0, 0)
+        section_layout.setSpacing(8)
+        self.section_tab = QLabel(tr("Notes"), section_strip)
+        self.section_tab.setObjectName("sectionTab")
+        section_layout.addWidget(self.section_tab, 0, Qt.AlignmentFlag.AlignBottom)
+        section_layout.addStretch(1)
+        self.count_label = QLabel("", section_strip)
+        self.count_label.setObjectName("noteCount")
+        section_layout.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignBottom)
+        lib_layout.addWidget(section_strip)
 
         self.search = QLineEdit(library)
+        self.search.setObjectName("searchBox")
         self.search.setPlaceholderText(tr("Search notes"))
         self.search.setClearButtonEnabled(True)
         self.search_action = self.search.addAction(
@@ -156,23 +168,32 @@ class NotebookWindow(QMainWindow):
         lib_layout.addWidget(self.search)
 
         self.note_list = QListWidget(library)
-        self.note_list.setIconSize(QSize(84, 47))
-        self.note_list.setSpacing(2)
-        self.note_list.setUniformItemSizes(False)
+        self.note_list.setObjectName("noteList")
+        self.note_list.setIconSize(QSize(58, 34))
+        self.note_list.setSpacing(0)
+        self.note_list.setUniformItemSizes(True)
+        self.note_list.setMouseTracking(True)
+        self.note_list.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.note_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.note_list.setItemDelegate(NoteItemDelegate(self.note_list))
         self.note_list.currentItemChanged.connect(self._on_item_changed)
         self.note_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.note_list.customContextMenuRequested.connect(self._list_menu)
         lib_layout.addWidget(self.note_list, 1)
 
         actions = QHBoxLayout()
+        actions.setSpacing(4)
         self.new_button = QPushButton(icon("plus", icon_color(), 16), tr("New Note"), library)
-        self.new_button.setProperty("primary", True)
+        self.new_button.setObjectName("addPageButton")
+        self.new_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.new_button.clicked.connect(self.new_note)
         actions.addWidget(self.new_button, 1)
         self.delete_button = QPushButton(library)
+        self.delete_button.setObjectName("deletePageButton")
         self.delete_button.setIcon(icon("trash", icon_color(), 17))
         self.delete_button.setToolTip(tr("Delete note"))
-        self.delete_button.setFixedWidth(38)
+        self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.delete_button.setFixedSize(34, 34)
         self.delete_button.clicked.connect(self.delete_current)
         actions.addWidget(self.delete_button)
         lib_layout.addLayout(actions)
@@ -187,6 +208,7 @@ class NotebookWindow(QMainWindow):
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([270, 900])
 
+        self.statusBar().setSizeGripEnabled(False)
         self.status_label = QLabel(tr("Ready"), self)
         self.statusBar().addPermanentWidget(self.status_label)
 
@@ -196,34 +218,51 @@ class NotebookWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        title_row = QWidget(page)
-        title_layout = QHBoxLayout(title_row)
-        title_layout.setContentsMargins(14, 6, 12, 4)
-        title_layout.setSpacing(8)
+        self.toolbar_host = QVBoxLayout()
+        self.toolbar_host.setContentsMargins(0, 0, 0, 0)
+        self.toolbar_host.setSpacing(0)
+        layout.addLayout(self.toolbar_host)
 
+        title_row = QWidget(page)
+        title_row.setObjectName("titleHeader")
+        title_layout = QHBoxLayout(title_row)
+        title_layout.setContentsMargins(22, 12, 18, 10)
+        title_layout.setSpacing(10)
+
+        title_column = QVBoxLayout()
+        title_column.setContentsMargins(0, 0, 0, 0)
+        title_column.setSpacing(2)
         self.title_edit = QLineEdit(title_row)
         self.title_edit.setObjectName("noteTitle")
         self.title_edit.setPlaceholderText(tr("Note title"))
         self.title_edit.textEdited.connect(self._on_title_edited)
-        title_layout.addWidget(self.title_edit, 1)
+        title_column.addWidget(self.title_edit)
+        self.modified_label = QLabel("", title_row)
+        self.modified_label.setObjectName("pageDate")
+        title_column.addWidget(self.modified_label)
+        title_layout.addLayout(title_column, 1)
 
-        self.annotate_button = QPushButton(icon("screen", icon_color(), 17), tr("Annotate"), title_row)
+        self.annotate_button = QPushButton(
+            icon("screen", self._accent_text_color(), 17),
+            tr("Annotate"),
+            title_row,
+        )
+        self.annotate_button.setObjectName("annotateButton")
+        self.annotate_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.annotate_button.setToolTip(tr("Annotate desktop"))
         self.annotate_button.clicked.connect(lambda: self.annotate_requested.emit())
         title_layout.addWidget(self.annotate_button)
 
         self.settings_button = QToolButton(title_row)
+        self.settings_button.setObjectName("settingsButton")
         self.settings_button.setIcon(icon("settings", icon_color(), 18))
+        self.settings_button.setIconSize(QSize(18, 18))
+        self.settings_button.setFixedSize(32, 32)
         self.settings_button.setToolTip(tr("Settings"))
         self.settings_button.setAutoRaise(True)
         self.settings_button.clicked.connect(lambda: self.settings_requested.emit())
         title_layout.addWidget(self.settings_button)
         layout.addWidget(title_row)
-
-        self.toolbar_host = QVBoxLayout()
-        self.toolbar_host.setContentsMargins(0, 0, 0, 0)
-        self.toolbar_host.setSpacing(0)
-        layout.addLayout(self.toolbar_host)
 
         self.scroll = QScrollArea(page)
         self.scroll.setWidgetResizable(False)
@@ -235,15 +274,17 @@ class NotebookWindow(QMainWindow):
 
     def _build_empty_page(self) -> QWidget:
         page = QWidget(self)
+        page.setObjectName("emptyPage")
         layout = QVBoxLayout(page)
         layout.setContentsMargins(40, 40, 40, 40)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
         layout.addStretch(1)
 
-        image = QLabel(page)
-        image.setPixmap(app_icon().pixmap(96, 96))
-        image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(image)
+        self.empty_badge = QLabel(page)
+        self.empty_badge.setPixmap(self._empty_badge())
+        self.empty_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.empty_badge)
+        layout.addSpacing(6)
 
         self.empty_title = QLabel(tr("No notes yet"), page)
         self.empty_title.setObjectName("emptyTitle")
@@ -278,13 +319,50 @@ class NotebookWindow(QMainWindow):
 
     def refresh_icons(self) -> None:
         tone = icon_color()
+        accent = self.palette().color(QPalette.ColorRole.Highlight).name()
+        accent_text = self._accent_text_color()
         self.search_action.setIcon(icon("search", tone, 16))
-        self.new_button.setIcon(icon("plus", tone, 16))
+        self.new_button.setIcon(icon("plus", accent, 16))
         self.delete_button.setIcon(icon("trash", tone, 17))
-        self.annotate_button.setIcon(icon("screen", tone, 17))
+        self.annotate_button.setIcon(icon("screen", accent_text, 17))
         self.settings_button.setIcon(icon("settings", tone, 18))
-        self.empty_new_button.setIcon(icon("plus", tone, 16))
+        self.empty_new_button.setIcon(icon("plus", accent_text, 16))
+        self.empty_badge.setPixmap(self._empty_badge())
+        self.note_list.viewport().update()
         self.editor_toolbar.refresh_icons()
+        if hasattr(self, "canvas"):
+            self.canvas.refresh_theme()
+
+    def _accent_text_color(self) -> str:
+        return self.palette().color(QPalette.ColorRole.HighlightedText).name()
+
+    def _empty_badge(self) -> QPixmap:
+        dpr = self.devicePixelRatioF()
+        size = 108
+        badge = QPixmap(int(size * dpr), int(size * dpr))
+        badge.setDevicePixelRatio(dpr)
+        badge.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(badge)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        accent = self.palette().color(QPalette.ColorRole.Highlight)
+        soft = QColor(accent)
+        soft.setAlpha(34)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(soft)
+        painter.drawEllipse(QRectF(0, 0, size, size))
+        glyph_size = 50
+        glyph = pixmap("notebook", accent, glyph_size, dpr)
+        painter.drawPixmap(
+            (size - glyph_size) // 2,
+            (size - glyph_size) // 2,
+            glyph,
+        )
+        painter.end()
+        return badge
+
+    @staticmethod
+    def _format_note_date(value: datetime) -> str:
+        return value.strftime("%Y-%m-%d %H:%M")
 
     # ------------------------------------------------------------------ menu
     def _build_menu(self) -> None:
@@ -312,7 +390,7 @@ class NotebookWindow(QMainWindow):
 
         close_action = QAction(tr("Close window"), self)
         close_action.setShortcut(QKeySequence("Ctrl+W"))
-        close_action.triggered.connect(self.hide_window)
+        close_action.triggered.connect(self.close)
         self.file_menu.addAction(close_action)
         quit_action = QAction(tr("Quit"), self)
         quit_action.triggered.connect(lambda: QApplication.instance().quit())
@@ -413,7 +491,7 @@ class NotebookWindow(QMainWindow):
             item = QListWidgetItem(self.note_list)
             self._apply_item(item, summary)
             item.setData(Qt.ItemDataRole.UserRole, summary.id)
-        self.count_label.setText(str(len(notes)))
+        self.count_label.setText(f"{len(notes)} {tr('notes in library')}")
         self._loading = False
 
         target = select_id
@@ -430,11 +508,9 @@ class NotebookWindow(QMainWindow):
 
     def _apply_item(self, item: QListWidgetItem, summary: NoteSummary) -> None:
         item.setText(self._item_text(summary.title, summary.modified))
-        item.setSizeHint(QSize(0, 66))
+        item.setSizeHint(QSize(0, ROW_HEIGHT))
         if summary.thumbnail is not None and not summary.thumbnail.isNull():
             item.setIcon(QIcon(QPixmap.fromImage(summary.thumbnail)))
-        else:
-            item.setIcon(app_icon())
         tooltip = summary.title
         if summary.error:
             tooltip = f"{summary.title}\n{summary.error}"
@@ -473,6 +549,8 @@ class NotebookWindow(QMainWindow):
         menu = QMenu(self)
         open_action = menu.addAction(tr("Open note"))
         open_action.triggered.connect(lambda: self.open_note(str(note_id)))
+        copy_action = menu.addAction(tr("Copy to clipboard"))
+        copy_action.triggered.connect(self.copy_current_note)
         menu.addSeparator()
         delete_action = menu.addAction(tr("Delete note"))
         delete_action.triggered.connect(self.delete_current)
@@ -514,6 +592,7 @@ class NotebookWindow(QMainWindow):
         self.canvas.set_background(note.background)
         self.editor_toolbar.set_controller(controller)
         self.title_edit.setText(note.title)
+        self.modified_label.setText(self._format_note_date(note.modified))
         self.setWindowTitle(f"{note.title} - Desktop Notes")
         self.settings.set("notebook/last_id", note.id)
         self.status_label.setText(tr("All changes saved"))
@@ -556,6 +635,7 @@ class NotebookWindow(QMainWindow):
     def _show_empty(self) -> None:
         self.stack.setCurrentIndex(1)
         self.title_edit.clear()
+        self.modified_label.clear()
         self.setWindowTitle("Desktop Notes")
         self._note = None
         self._dirty = False
@@ -656,11 +736,13 @@ class NotebookWindow(QMainWindow):
         note.title = self.title_edit.text().strip() or tr("Untitled note")
         if not self.title_edit.text().strip():
             self.title_edit.setText(note.title)
+        self.modified_label.setText(self._format_note_date(note.modified))
         self.setWindowTitle(f"{note.title} - Desktop Notes")
         try:
             thumbnail = note_thumbnail(note)
             self.store.save(note, thumbnail)
             note.thumbnail = thumbnail
+            self.modified_label.setText(self._format_note_date(note.modified))
             self._dirty = False
             self.status_label.setText(tr("All changes saved"))
             item = self._find_item(note.id)
@@ -777,6 +859,31 @@ class NotebookWindow(QMainWindow):
             self.editor_toolbar.set_grid_checked(checked)
 
     # ------------------------------------------------------------------ export
+    def copy_current_note(self) -> None:
+        note = self._note
+        if note is None:
+            self.status_label.setText(tr("No note selected"))
+            return
+        rect = QRectF(0, 0, note.page_width, note.page_height)
+        has_background = note.background is not None and not note.background.isNull()
+        paper = None if has_background else PAPER_COLOR
+        try:
+            image = render_document(
+                note.document,
+                rect,
+                scale=2.0,
+                paper=paper,
+                background=note.background,
+            )
+            clipboard = QApplication.clipboard()
+            if clipboard is None:
+                return
+            clipboard.setPixmap(QPixmap.fromImage(image))
+            self.status_label.setText(tr("Copied to clipboard"))
+        except Exception:
+            logger.exception("Could not copy note to clipboard")
+            self.status_label.setText(tr("Export failed"))
+
     def _export_note(self, fmt: str) -> None:
         note = self._note
         if note is None:
@@ -898,8 +1005,9 @@ class NotebookWindow(QMainWindow):
             self.move(x, y)
 
     def closeEvent(self, event: object) -> None:
-        self.hide_window()
-        event.ignore()
+        self._flush_save()
+        self.quit_requested.emit()
+        event.accept()
 
     def shutdown(self) -> None:
         self._flush_save()

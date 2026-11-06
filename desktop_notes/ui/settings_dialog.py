@@ -85,6 +85,8 @@ class SettingsDialog(QDialog):
         save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
         save_button.setText(tr("Save settings"))
         save_button.setProperty("primary", True)
+        save_button.style().unpolish(save_button)
+        save_button.style().polish(save_button)
         cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
         cancel_button.setText(tr("Cancel"))
         buttons.accepted.connect(self.accept)
@@ -117,16 +119,14 @@ class SettingsDialog(QDialog):
             self.autostart_check.setEnabled(False)
         form.addRow("", self.autostart_check)
 
-        self.start_minimized_check = QCheckBox(
-            tr("Desktop Notes is still running in the tray."), page
-        )
-        self.start_minimized_check.setToolTip(tr("Desktop Notes is still running in the tray."))
+        self.start_minimized_check = QCheckBox(tr("Start minimized to tray"), page)
         form.addRow("", self.start_minimized_check)
 
         folder_row = QHBoxLayout()
         self.folder_edit = QLineEdit(page)
         self.folder_edit.setReadOnly(True)
         self.folder_edit.setText(str(self.paths.root))
+        self.folder_edit.setCursorPosition(0)
         folder_row.addWidget(self.folder_edit, 1)
         change_button = QPushButton(tr("Change..."), page)
         change_button.clicked.connect(self._choose_data_folder)
@@ -317,6 +317,7 @@ class SettingsDialog(QDialog):
         if target == current:
             self._pending_data_dir = None
             self.folder_edit.setText(str(self.paths.root))
+            self.folder_edit.setCursorPosition(0)
             self.data_dir_hint.hide()
             return
         if current in target.parents:
@@ -328,6 +329,7 @@ class SettingsDialog(QDialog):
             return
         self._pending_data_dir = target
         self.folder_edit.setText(str(target))
+        self.folder_edit.setCursorPosition(0)
         self.data_dir_hint.show()
 
     def _apply_data_folder(self, target: Path) -> bool:
@@ -341,6 +343,7 @@ class SettingsDialog(QDialog):
         self.data_folder_changed = True
         self._pending_data_dir = None
         self.folder_edit.setText(str(target))
+        self.folder_edit.setCursorPosition(0)
         self.data_dir_hint.hide()
         return True
 

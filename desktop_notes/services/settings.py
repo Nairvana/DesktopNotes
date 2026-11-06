@@ -29,6 +29,8 @@ DEFAULTS: dict[str, Any] = {
     "tool/last_tool": "pen",
     "toolbar/x": -1,
     "toolbar/y": -1,
+    "toolbar/width": -1,
+    "toolbar/height": -1,
     "notebook/geometry": QByteArray(),
     "notebook/splitter": QByteArray(),
     "notebook/last_id": "",

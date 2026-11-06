@@ -7,50 +7,53 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication
 
 FONT_FAMILY = "Segoe UI"
-ACCENT = "#1A73E8"
-ACCENT_LIGHT = "#8AB4F8"
+ACCENT = "#7719AA"
+ACCENT_LIGHT = "#C9A7F5"
 
 TOOLBAR_COLORS = {
-    "panel": "rgba(32, 33, 36, 0.96)",
-    "border": "rgba(255, 255, 255, 0.10)",
-    "text": "#E8EAED",
-    "muted": "#9AA0A6",
+    "panel": "rgba(35, 33, 39, 0.97)",
+    "border": "rgba(255, 255, 255, 0.12)",
+    "text": "#F3F2F1",
+    "muted": "#B4B0BC",
     "hover": "rgba(255, 255, 255, 0.10)",
     "pressed": "rgba(255, 255, 255, 0.16)",
-    "checked": "rgba(138, 180, 248, 0.26)",
-    "checked_border": "rgba(138, 180, 248, 0.60)",
+    "checked": "rgba(183, 140, 235, 0.28)",
+    "checked_border": "rgba(201, 167, 245, 0.65)",
+    "active": "#D9B8FF",
     "separator": "rgba(255, 255, 255, 0.14)",
-    "danger": "#F28B82",
+    "danger": "#FF8A80",
 }
 
 LIGHT_COLORS = {
-    "window": "#F6F7F9",
-    "text": "#202124",
-    "muted": "#5F6368",
+    "window": "#F6F5F3",
+    "chrome": "#F3F2F1",
+    "text": "#201F1E",
+    "muted": "#605E5C",
     "base": "#FFFFFF",
-    "alt": "#F1F3F4",
+    "alt": "#FAF9F8",
     "button": "#FFFFFF",
-    "button_hover": "#EDF1F7",
-    "border": "#D8DCE2",
+    "button_hover": "#EDEBE9",
+    "border": "#E1DFDD",
     "accent": ACCENT,
     "accent_text": "#FFFFFF",
-    "selection": "#DCE7FB",
-    "danger": "#D93025",
+    "selection": "#F0E6F7",
+    "danger": "#C42B1C",
 }
 
 DARK_COLORS = {
-    "window": "#1E1F22",
-    "text": "#E8EAED",
-    "muted": "#9AA0A6",
-    "base": "#282A2D",
-    "alt": "#303236",
-    "button": "#2B2D31",
-    "button_hover": "#373A3F",
-    "border": "#3C4043",
+    "window": "#1B1A19",
+    "chrome": "#252423",
+    "text": "#F3F2F1",
+    "muted": "#C8C6C4",
+    "base": "#1F1E1D",
+    "alt": "#292827",
+    "button": "#2B2A29",
+    "button_hover": "#323130",
+    "border": "#3B3A39",
     "accent": ACCENT_LIGHT,
-    "accent_text": "#202124",
-    "selection": "#2F4A72",
-    "danger": "#F28B82",
+    "accent_text": "#1B1A19",
+    "selection": "#3D2B4F",
+    "danger": "#F1707B",
 }
 
 
@@ -109,16 +112,46 @@ def _app_qss(colors: dict[str, str]) -> str:
         selection-color: {colors['accent_text']};
     }}
     QMainWindow, QDialog {{ background-color: {colors['window']}; }}
+    QMenuBar {{
+        background-color: {colors['chrome']};
+        color: {colors['text']};
+        border: none;
+        padding: 3px 10px;
+        spacing: 2px;
+    }}
+    QMenuBar::item {{
+        background: transparent;
+        padding: 6px 12px;
+        border-radius: 4px;
+    }}
+    QMenuBar::item:selected {{ background-color: {colors['button_hover']}; }}
+    QMenuBar::item:pressed {{
+        background-color: {colors['selection']};
+        color: {colors['accent']};
+    }}
+    QMenu {{
+        background-color: {colors['base']};
+        border: 1px solid {colors['border']};
+        border-radius: 6px;
+        padding: 4px;
+    }}
+    QMenu::item {{ padding: 6px 28px 6px 12px; border-radius: 4px; }}
+    QMenu::item:selected {{
+        background-color: {colors['selection']};
+        color: {colors['text']};
+    }}
+    QMenu::separator {{ height: 1px; background: {colors['border']}; margin: 4px 8px; }}
     QToolTip {{
         background-color: {colors['base']};
         color: {colors['text']};
         border: 1px solid {colors['border']};
-        padding: 6px 8px;
+        border-radius: 4px;
+        padding: 6px 9px;
     }}
     QPushButton {{
         background-color: {colors['button']};
         border: 1px solid {colors['border']};
-        border-radius: 7px;
+        border-radius: 4px;
         padding: 6px 14px;
         min-height: 18px;
     }}
@@ -135,15 +168,19 @@ def _app_qss(colors: dict[str, str]) -> str:
     QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QKeySequenceEdit {{
         background-color: {colors['base']};
         border: 1px solid {colors['border']};
-        border-radius: 7px;
-        padding: 5px 8px;
+        border-radius: 4px;
+        padding: 6px 9px;
+        selection-background-color: {colors['selection']};
+        selection-color: {colors['text']};
     }}
     QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QKeySequenceEdit:focus {{
         border-color: {colors['accent']};
     }}
+    QComboBox::drop-down {{ border: none; width: 22px; }}
     QComboBox QAbstractItemView {{
         background-color: {colors['base']};
         border: 1px solid {colors['border']};
+        border-radius: 4px;
         selection-background-color: {colors['selection']};
         selection-color: {colors['text']};
         outline: none;
@@ -151,13 +188,13 @@ def _app_qss(colors: dict[str, str]) -> str:
     QListWidget, QTreeWidget, QTableWidget {{
         background-color: {colors['base']};
         border: 1px solid {colors['border']};
-        border-radius: 8px;
+        border-radius: 6px;
         outline: none;
-        padding: 4px;
+        padding: 3px;
     }}
     QListWidget::item, QTreeWidget::item {{
-        border-radius: 6px;
-        padding: 5px;
+        border-radius: 4px;
+        padding: 6px;
     }}
     QListWidget::item:selected, QTreeWidget::item:selected {{
         background-color: {colors['selection']};
@@ -166,55 +203,46 @@ def _app_qss(colors: dict[str, str]) -> str:
     QListWidget::item:hover, QTreeWidget::item:hover {{
         background-color: {colors['alt']};
     }}
-    QMenu {{
-        background-color: {colors['base']};
-        border: 1px solid {colors['border']};
-        border-radius: 8px;
-        padding: 6px;
-    }}
-    QMenu::item {{
-        padding: 7px 26px 7px 12px;
-        border-radius: 5px;
-    }}
-    QMenu::item:selected {{ background-color: {colors['selection']}; }}
-    QMenu::separator {{
-        height: 1px;
-        background: {colors['border']};
-        margin: 5px 8px;
-    }}
     QScrollBar:vertical {{
         background: transparent;
-        width: 11px;
+        width: 10px;
         margin: 2px;
     }}
     QScrollBar::handle:vertical {{
         background: {colors['border']};
         border-radius: 3px;
-        min-height: 28px;
+        min-height: 30px;
     }}
     QScrollBar::handle:vertical:hover {{ background: {colors['muted']}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
     QScrollBar:horizontal {{
         background: transparent;
-        height: 11px;
+        height: 10px;
         margin: 2px;
     }}
     QScrollBar::handle:horizontal {{
         background: {colors['border']};
         border-radius: 3px;
-        min-width: 28px;
+        min-width: 30px;
     }}
+    QScrollBar::handle:horizontal:hover {{ background: {colors['muted']}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
-    QTabWidget::pane {{ border: 1px solid {colors['border']}; border-radius: 8px; }}
+    QTabWidget::pane {{
+        border: 1px solid {colors['border']};
+        border-radius: 6px;
+        background: {colors['base']};
+        top: -1px;
+    }}
     QTabBar::tab {{
         background: transparent;
-        padding: 7px 16px;
+        padding: 7px 14px;
         margin-right: 2px;
         border-bottom: 2px solid transparent;
         color: {colors['muted']};
     }}
+    QTabBar::tab:hover {{ color: {colors['text']}; }}
     QTabBar::tab:selected {{
-        color: {colors['text']};
+        color: {colors['accent']};
         border-bottom-color: {colors['accent']};
         font-weight: 600;
     }}
@@ -238,9 +266,10 @@ def _app_qss(colors: dict[str, str]) -> str:
     QCheckBox {{ spacing: 8px; }}
     QGroupBox {{
         border: 1px solid {colors['border']};
-        border-radius: 8px;
+        border-radius: 6px;
         margin-top: 12px;
         padding-top: 10px;
+        background-color: {colors['base']};
     }}
     QGroupBox::title {{
         subcontrol-origin: margin;
@@ -248,52 +277,127 @@ def _app_qss(colors: dict[str, str]) -> str:
         padding: 0 4px;
         color: {colors['muted']};
     }}
+    QSplitter::handle {{ background: transparent; width: 1px; }}
+    QScrollArea {{ border: none; background: {colors['window']}; }}
     QFrame#editorBar {{
-        background-color: {colors['alt']};
+        background-color: {colors['chrome']};
         border-bottom: 1px solid {colors['border']};
     }}
     QFrame#editorBar QToolButton {{
         background: transparent;
         border: 1px solid transparent;
-        border-radius: 7px;
-        padding: 4px;
+        border-radius: 4px;
+        padding: 3px;
     }}
     QFrame#editorBar QToolButton:hover {{ background-color: {colors['button_hover']}; }}
     QFrame#editorBar QToolButton:checked {{
         background-color: {colors['selection']};
-        border-color: {colors['accent']};
+        border-color: {colors['selection']};
     }}
     QFrame#editorBar QFrame#editorSeparator {{
         background-color: {colors['border']};
         max-width: 1px;
         min-width: 1px;
-        margin: 7px 3px;
+        margin: 8px 5px;
     }}
     QLabel#zoomLabel {{
         color: {colors['muted']};
-        min-width: 38px;
+        min-width: 42px;
+        font-size: 11px;
+    }}
+    QWidget#libraryPane {{
+        background-color: {colors['chrome']};
+        border-right: 1px solid {colors['border']};
+    }}
+    QFrame#sectionStrip {{ background: transparent; border: none; }}
+    QLabel#sectionTab {{
+        background-color: {colors['accent']};
+        color: {colors['accent_text']};
+        border-top-left-radius: 4px;
+        border-top-right-radius: 4px;
+        padding: 5px 14px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QLabel#noteCount {{
+        color: {colors['muted']};
+        font-size: 11px;
+    }}
+    QLineEdit#searchBox {{
+        background-color: {colors['base']};
+        border: 1px solid {colors['border']};
+        border-radius: 15px;
+        padding: 5px 10px;
+    }}
+    QLineEdit#searchBox:focus {{ border-color: {colors['accent']}; }}
+    QPushButton#addPageButton {{
+        background: transparent;
+        border: none;
+        border-radius: 4px;
+        color: {colors['accent']};
+        font-weight: 600;
+        text-align: left;
+        padding: 8px 10px;
+    }}
+    QPushButton#addPageButton:hover {{ background-color: {colors['selection']}; }}
+    QWidget#titleHeader {{
+        background-color: {colors['base']};
+        border-bottom: 1px solid {colors['border']};
     }}
     QLineEdit#noteTitle {{
-        font-size: 20px;
+        font-size: 22px;
         font-weight: 600;
         border: none;
         border-bottom: 1px solid transparent;
         border-radius: 0;
         background: transparent;
-        padding: 8px 4px;
+        padding: 2px 0;
     }}
     QLineEdit#noteTitle:focus {{ border-bottom: 1px solid {colors['accent']}; }}
-    QLabel#emptyTitle {{ font-size: 20px; font-weight: 600; }}
-    QLabel#emptyHint {{ color: {colors['muted']}; }}
-    QWidget#libraryPane {{
-        background-color: {colors['alt']};
-        border-right: 1px solid {colors['border']};
-    }}
-    QLabel#libraryTitle {{
-        color: {colors['muted']};
-        font-size: 11px;
+    QLabel#pageDate {{ color: {colors['muted']}; font-size: 11px; }}
+    QPushButton#annotateButton {{
+        background-color: {colors['accent']};
+        color: {colors['accent_text']};
+        border: none;
+        border-radius: 4px;
+        padding: 7px 14px;
         font-weight: 600;
     }}
+    QToolButton#settingsButton {{
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        padding: 5px;
+    }}
+    QToolButton#settingsButton:hover {{ background-color: {colors['button_hover']}; }}
+    QStatusBar {{
+        background-color: {colors['chrome']};
+        border-top: 1px solid {colors['border']};
+        color: {colors['muted']};
+    }}
+    QStatusBar::item {{ border: none; }}
+    QStatusBar QLabel {{ color: {colors['muted']}; font-size: 11px; padding: 2px 8px; }}
+    QWidget#emptyPage {{ background-color: {colors['window']}; }}
+    QLabel#emptyTitle {{ font-size: 24px; font-weight: 600; }}
+    QLabel#emptyHint {{ color: {colors['muted']}; }}
+    QListWidget#noteList {{
+        background-color: {colors['base']};
+        border: 1px solid {colors['border']};
+        border-radius: 6px;
+        padding: 2px;
+    }}
+    QListWidget#noteList::item {{
+        background: transparent;
+        padding: 0;
+        border: none;
+    }}
+    QPushButton#deletePageButton {{
+        background: transparent;
+        border: none;
+        border-radius: 4px;
+        padding: 4px;
+    }}
+    QPushButton#deletePageButton:hover {{ background-color: {colors['button_hover']}; }}
     """
 
 

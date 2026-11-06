@@ -6,14 +6,17 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QGuiApplication,
     QIcon,
     QImage,
     QPainter,
+    QPalette,
     QPixmap,
+    QStandardItem,
+    QStandardItemModel,
     QWheelEvent,
 )
 from PySide6.QtTest import QTest
@@ -22,18 +25,21 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QDialog,
     QFileDialog,
+    QMenu,
+    QStyleOptionViewItem,
     QToolButton,
 )
 
 from desktop_notes.app import DesktopNotesApp
 from desktop_notes.core.controller import CanvasController
-from desktop_notes.core.model import Document
+from desktop_notes.core.model import Document, Stroke
 from desktop_notes.core.tools import Tool
 from desktop_notes.services.notebook_store import NotebookStore
 from desktop_notes.ui import pickers
 from desktop_notes.ui.annotation import AnnotationSession
 from desktop_notes.ui.help_dialog import HelpDialog
 from desktop_notes.ui.icons import ICON_DIR, app_icon, icon, pixmap
+from desktop_notes.ui.note_delegate import ROW_HEIGHT, NoteItemDelegate
 from desktop_notes.ui.notebook_window import NotebookWindow
 from desktop_notes.ui.overlay import OverlayWindow
 from desktop_notes.ui.page_canvas import EditorToolbar, PageCanvas
@@ -117,11 +123,15 @@ def test_help_dialog_lists_shortcuts(qapp, settings):
         assert key in annotation
     assert annotation["Right-click eraser"] == "Switch normal / whole-stroke erasing"
     assert annotation["Ctrl+Y / Ctrl+Shift+Z"] == "Redo"
+    assert annotation["Toolbar"] == "Save selected area and copy it"
+    assert annotation["Drag toolbar edge"] == "Resize the toolbar"
+    assert annotation["Double-click handle"] == "Reset the toolbar size"
 
     notebook = help_rows(dialog.notebook_tree)
     assert notebook["F1"] == "Open quick help"
     assert notebook["Ctrl+Wheel"] == "Zoom the page"
     assert notebook["Shift+Wheel"] == "Scroll the page"
+    assert notebook["Right-click note"] == "Copy note to clipboard"
     dialog.deleteLater()
 
 
@@ -252,12 +262,11 @@ def test_settings_dialog_stays_on_top_during_annotation(qapp, paths, settings, m
 def test_annotation_toolbar_contains_every_action(qapp, settings):
     controller = CanvasController(Document(800, 600))
     panel = ToolPanel(controller)
-    layout = panel.layout()
     for widget in (
         panel.undo_button,
         panel.redo_button,
         panel.clear_button,
-        panel.copy_button,
+        panel.select_button,
         panel.save_button,
         panel.freeze_button,
         panel.click_through_button,
@@ -265,16 +274,77 @@ def test_annotation_toolbar_contains_every_action(qapp, settings):
         panel.settings_button,
         panel.hide_button,
     ):
-        assert layout.indexOf(widget) >= 0
+        assert panel.isAncestorOf(widget)
         assert widget.toolTip()
     assert panel.findChildren(QToolButton)
     assert panel.sizeHint().width() > 800
+    assert not panel.resize_grip.isHidden()
     panel.deleteLater()
 
     toolbar = ToolbarWindow(controller, settings)
-    assert toolbar.width() >= 800
+    assert toolbar.width() >= 160
     assert toolbar.height() > 30
     toolbar.deleteLater()
+
+
+def test_annotation_toolbar_reflows_when_narrow(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+
+    wide_height = toolbar.panel.heightForWidth(900)
+    narrow_height = toolbar.panel.heightForWidth(260)
+    assert narrow_height > wide_height
+
+    toolbar.set_toolbar_size(260, 10, save=False)
+    qapp.processEvents()
+    assert toolbar.width() == 260
+    assert toolbar.height() == narrow_height
+
+    panel = toolbar.panel
+    rows = {
+        button.geometry().top()
+        for button in (panel.undo_button, panel.clear_button, panel.notebook_button)
+    }
+    assert len(rows) > 1
+    toolbar.deleteLater()
+
+
+def test_annotation_toolbar_size_limits_and_persistence(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+
+    toolbar.set_toolbar_size(10, 10)
+    assert toolbar.width() >= 160
+    assert toolbar.height() >= 52
+    assert toolbar.width() == 160
+
+    toolbar.set_toolbar_size(420, 240)
+    assert toolbar.width() == 420
+    assert toolbar.height() == 240
+    toolbar._start_resize("br", QPoint(500, 500))
+    toolbar._resize_to(QPoint(560, 530))
+    toolbar._finish_resize()
+    saved_width = toolbar.width()
+    saved_height = toolbar.height()
+    assert saved_width == 480
+    assert saved_height == 270
+    assert settings.get_int("toolbar/width") == saved_width
+    assert settings.get_int("toolbar/height") == saved_height
+
+    restored = ToolbarWindow(controller, settings)
+    assert restored.width() == saved_width
+    assert restored.height() == saved_height
+
+    restored.reset_toolbar_size()
+    natural = restored.panel.sizeHint().width()
+    max_width, _max_height = restored._screen_bounds()
+    assert restored.width() == min(natural, max_width)
+    assert restored.height() == restored.panel.heightForWidth(restored.width())
+
+    toolbar.deleteLater()
+    restored.deleteLater()
 
 
 def test_editor_toolbar_contains_right_side_actions(qapp, settings):
@@ -437,6 +507,7 @@ def test_settings_dialog_tabs_and_hotkeys(qapp, paths, settings):
     dialog._reset_hotkeys()
     assert dialog.language_combo.count() == 3
     assert dialog.theme_combo.count() == 3
+    assert dialog.start_minimized_check.text() == "Start minimized to tray"
     dialog.deleteLater()
 
 
@@ -648,10 +719,15 @@ def test_annotation_save_creates_note_with_background(qapp, paths, settings):
     background.fill(QColor("#334455"))
     saved: list[str] = []
     session.note_saved.connect(saved.append)
+    clipboard = QApplication.clipboard()
+    clipboard.clear()
     session._perform_export("note", screen, background)
 
     assert len(saved) == 1
     assert controller.document.is_empty()
+    copied = clipboard.pixmap()
+    assert not copied.isNull()
+    assert copied.width() >= geometry.width()
     note = store.load(saved[0])
     assert note.background is not None
     assert note.background.pixelColor(3, 3).name() == "#334455"
@@ -663,6 +739,245 @@ def test_annotation_save_creates_note_with_background(qapp, paths, settings):
 
     session.hide()
     session.toolbar.deleteLater()
+
+
+def test_annotation_region_saves_note_and_clipboard(qapp, paths, settings):
+    store = NotebookStore(paths)
+    screen = QGuiApplication.primaryScreen()
+    geometry = screen.geometry()
+    controller = CanvasController(Document(geometry.width(), geometry.height()))
+    session = AnnotationSession(controller, settings, store=store)
+    draw(controller)
+
+    rect = QRectF(geometry.x() + 20, geometry.y() + 20, 220, 160)
+    background = QPixmap(geometry.size())
+    background.fill(QColor("#334455"))
+    clipboard = QApplication.clipboard()
+    clipboard.clear()
+
+    note = session._perform_region_export(screen, background, rect)
+    assert note is not None
+    assert not controller.document.is_empty()
+    loaded = store.load(note.id)
+    assert loaded.page_width == pytest.approx(220)
+    assert loaded.page_height == pytest.approx(160)
+    assert loaded.background is not None
+    assert loaded.background.pixelColor(3, 3).name() == "#334455"
+    assert loaded.document.strokes
+    first = loaded.document.strokes[0].points[0]
+    assert first.x() == pytest.approx(40 - rect.x())
+    assert first.y() == pytest.approx(40 - rect.y())
+    copied = clipboard.pixmap()
+    assert not copied.isNull()
+    assert copied.width() >= 200
+
+    session.hide()
+    session.toolbar.deleteLater()
+
+
+def test_annotation_selection_saves_frozen_region(qapp, paths, settings):
+    store = NotebookStore(paths)
+    screen = QGuiApplication.primaryScreen()
+    geometry = screen.geometry()
+    controller = CanvasController(Document(geometry.width(), geometry.height()))
+    session = AnnotationSession(controller, settings, store=store)
+    session.show()
+    qapp.processEvents()
+    overlay = session.overlay_for_screen(screen)
+    assert overlay is not None
+    background = QPixmap(geometry.size())
+    background.fill(QColor("#445566"))
+    overlay.set_frozen_background(background)
+    session._frozen = True
+
+    session.begin_selection()
+    assert session._selecting
+    assert overlay.selection_mode
+    assert not session.toolbar.isVisible()
+
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(60, 50))
+    QTest.mouseMove(overlay, QPoint(260, 210))
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(260, 210))
+    qapp.processEvents()
+
+    assert not session._selecting
+    assert not overlay.selection_mode
+    assert session.toolbar.isVisible()
+    summaries = store.list_notes()
+    assert len(summaries) == 1
+    note = store.load(summaries[0].id)
+    assert note.page_width == pytest.approx(200)
+    assert note.page_height == pytest.approx(160)
+    assert note.background is not None
+    assert note.background.pixelColor(2, 2).name() == "#445566"
+    session.hide()
+    session.toolbar.deleteLater()
+
+
+def test_selection_drag_updates_only_the_changed_region(qapp):
+    controller = CanvasController(Document(800, 600))
+    screen = QGuiApplication.primaryScreen()
+
+    class RecordingOverlay(OverlayWindow):
+        def __init__(self, *args):
+            self.updates: list[tuple] = []
+            super().__init__(*args)
+
+        def update(self, *args):
+            self.updates.append(args)
+            super().update(*args)
+
+    overlay = RecordingOverlay(screen, controller)
+    overlay.show()
+    qapp.processEvents()
+    overlay.set_selection_mode(True)
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(100, 100))
+    overlay.updates.clear()
+    QTest.mouseMove(overlay, QPoint(140, 120))
+    qapp.processEvents()
+
+    rects = [args[0] for args in overlay.updates if args and isinstance(args[0], QRect)]
+    assert rects
+    assert rects[-1].width() < overlay.width() // 2
+    assert rects[-1].height() < overlay.height() // 2
+    overlay.deleteLater()
+
+
+def test_capture_masked_overlay_ignores_input(qapp):
+    controller = CanvasController(Document(800, 600))
+    overlay = OverlayWindow(QGuiApplication.primaryScreen(), controller)
+    overlay.show()
+    overlay.set_capture_mask(QRectF(30, 30, 80, 60))
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(40, 40))
+    QTest.mouseMove(overlay, QPoint(120, 90))
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(120, 90))
+    assert controller.document.is_empty()
+    assert not controller.drawing
+    overlay.deleteLater()
+
+
+def test_capture_mask_clears_only_the_selection(qapp):
+    controller = CanvasController(Document(800, 600))
+    overlay = OverlayWindow(QGuiApplication.primaryScreen(), controller)
+    background = QPixmap(overlay.size())
+    background.fill(QColor("#7A8FA6"))
+    overlay.set_frozen_background(background)
+    overlay.show()
+    qapp.processEvents()
+
+    overlay.set_capture_mask(QRectF(100, 100, 200, 150))
+    qapp.processEvents()
+    image = overlay.grab().toImage()
+    assert image.pixelColor(150, 150).alpha() <= 2
+    assert image.pixelColor(500, 500).red() > 100
+
+    overlay.set_capture_mask(None)
+    qapp.processEvents()
+    assert overlay.grab().toImage().pixelColor(150, 150).red() > 100
+    overlay.deleteLater()
+
+
+def test_live_selection_restores_ui_before_export(qapp, settings, monkeypatch):
+    controller = CanvasController(Document(800, 600))
+    session = AnnotationSession(controller, settings)
+    session.show()
+    qapp.processEvents()
+    screen = QGuiApplication.primaryScreen()
+    overlay = session.overlay_for_screen(screen)
+    assert overlay is not None
+
+    pixmap = QPixmap(screen.geometry().size())
+    pixmap.fill(QColor("#445566"))
+    monkeypatch.setattr(
+        "desktop_notes.ui.annotation.capture_screen",
+        lambda _screen: pixmap,
+    )
+    observed: list[tuple[bool, bool]] = []
+
+    def fake_export(_action, _screen, _background, _rect=None):
+        observed.append((overlay._capture_mask is not None, session.toolbar.isVisible()))
+
+    monkeypatch.setattr(session, "_perform_export", fake_export)
+
+    session.begin_selection()
+    assert not session.toolbar.isVisible()
+    session._finish_selection(
+        screen,
+        QRectF(screen.geometry().x() + 10, screen.geometry().y() + 10, 120, 90),
+    )
+    assert session._capturing
+    assert overlay._capture_mask is not None
+    assert overlay.isVisible()
+    session._finish_live_export(session._capture_token)
+
+    assert observed == [(False, True)]
+    assert overlay._capture_mask is None
+    assert session.toolbar.isVisible()
+    assert not session._capturing
+    session.hide()
+    session.toolbar.deleteLater()
+
+
+def test_annotation_selection_can_be_cancelled(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    session = AnnotationSession(controller, settings)
+    session.show()
+    qapp.processEvents()
+    overlay = session.overlay_for_screen(QGuiApplication.primaryScreen())
+    assert overlay is not None
+
+    session.begin_selection()
+    QTest.mousePress(overlay, Qt.MouseButton.RightButton, pos=QPoint(80, 80))
+    qapp.processEvents()
+    assert not session._selecting
+    assert not overlay.selection_mode
+    session.hide()
+    session.toolbar.deleteLater()
+
+
+def test_notebook_context_menu_copies_note(qapp, paths, settings, monkeypatch):
+    store = NotebookStore(paths)
+    store.ensure_welcome()
+    window = NotebookWindow(store, settings, paths)
+    window.show()
+    window.reload_library()
+    qapp.processEvents()
+
+    menus: list[QMenu] = []
+    monkeypatch.setattr(QMenu, "exec_", lambda menu, *args, **kwargs: menus.append(menu))
+    item = window.note_list.item(0)
+    assert item is not None
+    window._list_menu(window.note_list.visualItemRect(item).center())
+    assert menus
+    actions = {action.text(): action for action in menus[0].actions()}
+    assert "Copy to clipboard" in actions
+
+    QApplication.clipboard().clear()
+    actions["Copy to clipboard"].trigger()
+    qapp.processEvents()
+    copied = QApplication.clipboard().pixmap()
+    assert not copied.isNull()
+    assert copied.width() > 300
+    assert window.status_label.text() == "Copied to clipboard"
+    window.shutdown()
+    window.deleteLater()
+
+
+def test_notebook_close_requests_quit(qapp, paths, settings):
+    store = NotebookStore(paths)
+    store.ensure_welcome()
+    window = NotebookWindow(store, settings, paths)
+    window.show()
+    qapp.processEvents()
+    quits: list[bool] = []
+    window.quit_requested.connect(lambda: quits.append(True))
+
+    window.close()
+    qapp.processEvents()
+    assert quits == [True]
+    assert not window.isVisible()
+    window.shutdown()
+    window.deleteLater()
 
 
 def test_annotation_save_opens_the_new_note(qapp, paths, settings):
@@ -742,3 +1057,114 @@ def test_frozen_annotation_saves_overlay_capture(qapp, paths, settings):
 
     session.hide()
     session.toolbar.deleteLater()
+
+
+def test_note_list_uses_page_row_delegate(qapp, paths, settings):
+    store = NotebookStore(paths)
+    store.ensure_welcome()
+    window = NotebookWindow(store, settings, paths)
+    window.reload_library()
+    window.show()
+    QTest.qWait(80)
+    assert isinstance(window.note_list.itemDelegate(), NoteItemDelegate)
+    assert window.note_list.uniformItemSizes()
+    assert window.note_list.spacing() == 0
+    assert window.note_list.sizeHintForRow(0) == ROW_HEIGHT
+    assert window.section_tab.objectName() == "sectionTab"
+    assert window.search.objectName() == "searchBox"
+    assert window.count_label.text() == "1 notes in library"
+    window.shutdown()
+
+
+def test_note_delegate_dims_thumbnails_in_dark_palette(qapp):
+    delegate = NoteItemDelegate()
+    image = QImage(240, 72, QImage.Format.Format_ARGB32)
+    image.fill(QColor("#1B1A19"))
+    thumbnail = QPixmap(58, 34)
+    thumbnail.fill(QColor("#FFFFFF"))
+    model = QStandardItemModel()
+    item = QStandardItem("Planning\n2026-11-06 10:00")
+    item.setIcon(QIcon(thumbnail))
+    model.appendRow(item)
+
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, 240, 72)
+    option.palette.setColor(QPalette.ColorRole.Window, QColor("#1B1A19"))
+    option.palette.setColor(QPalette.ColorRole.Text, QColor("#F3F2F1"))
+    option.palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#C8C6C4"))
+    option.palette.setColor(QPalette.ColorRole.Highlight, QColor("#C9A7F5"))
+    painter = QPainter(image)
+    delegate.paint(painter, option, model.index(0, 0))
+    painter.end()
+
+    pixel = image.pixelColor(200, 36)
+    assert 150 < pixel.lightness() < 235
+
+
+def test_empty_state_shows_accent_badge(qapp, paths, settings):
+    store = NotebookStore(paths)
+    window = NotebookWindow(store, settings, paths)
+    window._show_empty()
+    assert window.stack.currentIndex() == 1
+    badge = window.empty_badge.pixmap()
+    assert not badge.isNull()
+    assert badge.width() >= 100
+    assert window.empty_new_button.property("primary") is True
+    window.shutdown()
+
+
+def test_page_canvas_switches_to_dark_paper_and_light_ink(qapp):
+    apply_theme(qapp, "light")
+    document = Document(600, 400)
+    document.add(
+        Stroke(
+            tool=Tool.TEXT,
+            color=QColor("#111111"),
+            width=3,
+            points=[QPointF(40, 40)],
+            text="Dark mode",
+            font_size=48,
+        )
+    )
+    controller = CanvasController(document)
+    canvas = PageCanvas(controller)
+    canvas.resize(canvas.size())
+    image = QImage(canvas.size(), QImage.Format.Format_ARGB32)
+    canvas.render(image)
+    light_paper = image.pixelColor(canvas.width() // 2, canvas.height() - 50)
+    assert light_paper.lightness() > 240
+
+    apply_theme(qapp, "dark")
+    canvas.refresh_theme()
+    image = QImage(canvas.size(), QImage.Format.Format_ARGB32)
+    canvas.render(image)
+    dark_paper = image.pixelColor(canvas.width() // 2, canvas.height() - 50)
+    assert dark_paper.lightness() < 70
+
+    text_area = [
+        image.pixelColor(x, y)
+        for x in range(50, 220)
+        for y in range(50, 90)
+    ]
+    assert any(color.lightness() > 150 for color in text_area), "text ink stayed dark"
+
+    canvas.deleteLater()
+    apply_theme(qapp, "light")
+
+
+def test_background_notes_keep_original_ink_in_dark_mode(qapp):
+    apply_theme(qapp, "dark")
+    controller = CanvasController(Document(600, 400))
+    canvas = PageCanvas(controller)
+    background = QImage(600, 400, QImage.Format.Format_ARGB32)
+    background.fill(QColor("#F3F2F1"))
+    canvas.set_background(background)
+    assert canvas._renderer is not None
+    assert canvas._renderer.ink_mapper is None
+
+    canvas.set_background(None)
+    assert canvas._renderer is not None
+    assert canvas._renderer.ink_mapper is not None
+
+    canvas.deleteLater()
+    apply_theme(qapp, "light")

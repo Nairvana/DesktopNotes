@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QMouseEvent
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
-    QHBoxLayout,
     QToolButton,
     QToolTip,
     QWidget,
@@ -16,11 +15,13 @@ from PySide6.QtWidgets import (
 from desktop_notes.core.controller import ERASER_PIXEL, CanvasController
 from desktop_notes.core.tools import Tool, width_range
 from desktop_notes.i18n import tr
+from desktop_notes.ui.flow_layout import FlowLayout
 from desktop_notes.ui.icons import icon
 from desktop_notes.ui.pickers import ColorPopup, WidthPopup
 from desktop_notes.ui.theme import TOOLBAR_COLORS, toolbar_qss
 
 ICON_COLOR = TOOLBAR_COLORS["text"]
+ACTIVE_COLOR = TOOLBAR_COLORS["active"]
 MUTED_COLOR = TOOLBAR_COLORS["muted"]
 DANGER_COLOR = TOOLBAR_COLORS["danger"]
 
@@ -91,8 +92,30 @@ class ColorButton(QToolButton):
         self.setToolTip(f"{tr('Color')}: {name}")
 
 
+class ResizeGrip(QWidget):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("resizeGrip")
+        self.setFixedSize(12, 12)
+        self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        self.setToolTip(tr("Drag to resize. Double-click to reset."))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        color = QColor(MUTED_COLOR)
+        color.setAlpha(190)
+        painter.setPen(QPen(color, 1.2))
+        width, height = self.width(), self.height()
+        for offset in (4, 8):
+            painter.drawLine(
+                QPoint(width - offset, height - 2),
+                QPoint(width - 2, height - offset),
+            )
+
+
 class ToolPanel(QFrame):
-    copy_requested = Signal()
+    selection_requested = Signal()
     save_to_notebook_requested = Signal()
     freeze_toggled = Signal(bool)
     click_through_toggled = Signal(bool)
@@ -106,15 +129,15 @@ class ToolPanel(QFrame):
         self.setObjectName("toolPanel")
         self.setStyleSheet(toolbar_qss())
         self._buttons: dict[Tool, QToolButton] = {}
+        self._icon_names = {tool: icon_name for tool, icon_name, _label in TOOL_BUTTONS}
         self.eraser_button: EraserButton | None = None
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._color_popup: ColorPopup | None = None
         self._width_popup: WidthPopup | None = None
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 5, 8, 5)
-        layout.setSpacing(2)
+        layout = FlowLayout(self, hspacing=2, vspacing=2)
+        layout.setContentsMargins(8, 8, 16, 8)
 
         self.grip = QToolButton(self)
         self.grip.setObjectName("gripButton")
@@ -122,7 +145,7 @@ class ToolPanel(QFrame):
         self.grip.setIconSize(QSize(18, 18))
         self.grip.setFixedSize(22, 36)
         self.grip.setCursor(Qt.CursorShape.SizeAllCursor)
-        self.grip.setToolTip(tr("Annotate"))
+        self.grip.setToolTip(tr("Drag to move. Double-click to reset the toolbar size."))
         layout.addWidget(self.grip)
         layout.addWidget(self._separator())
 
@@ -160,8 +183,10 @@ class ToolPanel(QFrame):
 
         layout.addWidget(self._separator())
 
-        self.copy_button = self._action_button(
-            "copy", tr("Copy"), lambda: self.copy_requested.emit()
+        self.select_button = self._action_button(
+            "select",
+            tr("Save selected area"),
+            lambda: self.selection_requested.emit(),
         )
         self.save_button = self._action_button(
             "save",
@@ -171,7 +196,7 @@ class ToolPanel(QFrame):
 
         self.freeze_button = self._action_button("camera", tr("Freeze Screen"), None, checkable=True)
         self.freeze_button.toggled.connect(self.freeze_toggled)
-        layout.addWidget(self.copy_button)
+        layout.addWidget(self.select_button)
         layout.addWidget(self.save_button)
         layout.addWidget(self.freeze_button)
 
@@ -195,7 +220,8 @@ class ToolPanel(QFrame):
         layout.addWidget(self.settings_button)
         layout.addWidget(self.hide_button)
 
-        layout.addStretch(1)
+        self.resize_grip = ResizeGrip(self)
+        self.resize_grip.raise_()
 
         self.controller.tool_changed.connect(self._sync_tool)
         self.controller.color_changed.connect(self.color_button.set_color)
@@ -248,6 +274,11 @@ class ToolPanel(QFrame):
         button.setToolTip(tooltip)
         if checkable:
             button.setCheckable(True)
+            button.toggled.connect(
+                lambda checked, value=button, name=icon_name: value.setIcon(
+                    icon(name, ACTIVE_COLOR if checked else ICON_COLOR, 20)
+                )
+            )
         if callback is not None:
             button.clicked.connect(callback)
         return button
@@ -257,13 +288,28 @@ class ToolPanel(QFrame):
         line.setObjectName("toolSeparator")
         line.setFrameShape(QFrame.Shape.VLine)
         line.setFixedHeight(26)
+        line.setProperty("flowSeparator", True)
         return line
+
+    def resizeEvent(self, event: object) -> None:
+        super().resizeEvent(event)
+        self.resize_grip.move(self.width() - 16, self.height() - 16)
+        self.resize_grip.raise_()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self.layout().heightForWidth(width)
 
     # ------------------------------------------------------------------ state
     def _sync_tool(self, tool: Tool) -> None:
         button = self._buttons.get(tool)
         if button is not None and not button.isChecked():
             button.setChecked(True)
+        for value, item in self._buttons.items():
+            name = self._icon_names[value]
+            item.setIcon(icon(name, ACTIVE_COLOR if item.isChecked() else ICON_COLOR, 20))
         self._sync_width(self.controller.width)
 
     def _sync_eraser_tooltip(self, mode: str) -> None:
@@ -292,11 +338,17 @@ class ToolPanel(QFrame):
         self.freeze_button.blockSignals(True)
         self.freeze_button.setChecked(frozen)
         self.freeze_button.blockSignals(False)
+        self.freeze_button.setIcon(
+            icon("camera", ACTIVE_COLOR if frozen else ICON_COLOR, 20)
+        )
 
     def set_click_through(self, enabled: bool) -> None:
         self.click_through_button.blockSignals(True)
         self.click_through_button.setChecked(enabled)
         self.click_through_button.blockSignals(False)
+        self.click_through_button.setIcon(
+            icon("click_through", ACTIVE_COLOR if enabled else ICON_COLOR, 20)
+        )
 
     # ------------------------------------------------------------------ popups
     def _open_color_popup(self) -> None:

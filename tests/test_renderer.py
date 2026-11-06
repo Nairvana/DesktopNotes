@@ -118,3 +118,35 @@ def test_pen_stroke_has_no_missing_segments_at_high_dpi(qapp):
         )
         assert found, f"no ink near x={x}"
     overlay.deleteLater()
+
+
+def test_dark_ink_lifts_dark_colors_and_preserves_alpha(qapp):
+    from desktop_notes.core.rendering import dark_ink
+
+    lifted = dark_ink(QColor("#111111"))
+    assert lifted.lightness() > 200
+
+    red = QColor("#E53935")
+    adjusted = dark_ink(red)
+    assert abs(adjusted.hue() - red.hue()) <= 2
+    assert adjusted.lightness() >= red.lightness()
+
+    translucent = dark_ink(QColor(20, 20, 20, 120))
+    assert translucent.alpha() == 120
+
+
+def test_renderer_applies_display_ink_mapper(qapp):
+    from desktop_notes.core.rendering import dark_ink
+
+    renderer = RasterRenderer(QPointF(0, 0), QSizeF(240, 120), 1.0, ink_mapper=dark_ink)
+    renderer.add_stroke(
+        Stroke(
+            tool=Tool.PEN,
+            color=QColor("#111111"),
+            width=6.0,
+            points=[QPointF(20, 60), QPointF(220, 60)],
+        )
+    )
+    color = renderer.cache.pixelColor(120, 60)
+    assert color.alpha() > 128
+    assert color.lightness() > 200

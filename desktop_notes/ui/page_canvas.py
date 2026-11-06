@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from desktop_notes.core.controller import CanvasController
 from desktop_notes.core.geometry import expanded, segment_rect
 from desktop_notes.core.renderer import RasterRenderer
-from desktop_notes.core.rendering import draw_laser, draw_stroke
+from desktop_notes.core.rendering import dark_ink, draw_laser, draw_stroke
 from desktop_notes.core.tools import Tool, width_range
 from desktop_notes.i18n import tr
 from desktop_notes.ui.icons import icon
@@ -45,6 +45,15 @@ PAGE_MARGIN = 36
 MIN_ZOOM = 0.2
 MAX_ZOOM = 1.5
 GRID_STEP = 24.0
+
+PAPER_LIGHT = QColor("#FFFFFF")
+PAPER_DARK = QColor("#252423")
+GRID_LIGHT = QColor("#D9D5D0")
+GRID_DARK = QColor("#3F3C3A")
+BORDER_LIGHT = QColor(0, 0, 0, 18)
+BORDER_DARK = QColor(255, 255, 255, 22)
+SHADOW_LIGHT = QColor(0, 0, 0, 26)
+SHADOW_DARK = QColor(0, 0, 0, 96)
 
 EDITOR_TOOLS = tuple(
     entry for entry in TOOL_BUTTONS if entry[0] is not Tool.LASER
@@ -105,8 +114,21 @@ class PageCanvas(QWidget):
             QPointF(0, 0),
             self._page_size,
             scale,
+            ink_mapper=dark_ink if self._dark_ink() else None,
         )
         self._renderer.rebuild(self.controller.document)
+
+    def _is_dark(self) -> bool:
+        return self.palette().color(QPalette.ColorRole.Window).lightness() < 128
+
+    def _dark_ink(self) -> bool:
+        background = self._background
+        has_background = background is not None and not background.isNull()
+        return not has_background and self._is_dark()
+
+    def refresh_theme(self) -> None:
+        self._rebuild_renderer()
+        self.update()
 
     def _update_size(self) -> None:
         width = self._page_size.width() * self._zoom + PAGE_MARGIN * 2
@@ -146,7 +168,11 @@ class PageCanvas(QWidget):
         self.update()
 
     def set_background(self, image: QImage | None) -> None:
+        had_background = self._background is not None
         self._background = image
+        has_background = image is not None and not image.isNull()
+        if had_background != has_background:
+            self._rebuild_renderer()
         self.update()
 
     @property
@@ -173,19 +199,21 @@ class PageCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.fillRect(self.rect(), self.palette().color(QPalette.ColorRole.Window))
 
+        dark = self._is_dark()
         page = self.page_rect
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 38))
-        painter.drawRoundedRect(page.translated(0, 7), 3, 3)
-        painter.setBrush(QColor(0, 0, 0, 22))
-        painter.drawRoundedRect(page.translated(0, 3), 3, 3)
-        painter.setBrush(QColor("#FFFFFF"))
-        painter.drawRect(page)
+        painter.setBrush(SHADOW_DARK if dark else SHADOW_LIGHT)
+        painter.drawRoundedRect(page.translated(0, 4), 3, 3)
+        painter.setBrush(PAPER_DARK if dark else PAPER_LIGHT)
+        painter.drawRoundedRect(page, 2, 2)
+        painter.setPen(QPen(BORDER_DARK if dark else BORDER_LIGHT, 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(page.adjusted(0.5, 0.5, -0.5, -0.5), 2, 2)
 
         if self._background is not None and not self._background.isNull():
             painter.drawImage(page, self._background)
         elif self._dot_grid:
-            self._paint_grid(painter, page)
+            self._paint_grid(painter, page, dark)
 
         if self._renderer is not None:
             cache = self._renderer.cache
@@ -196,13 +224,16 @@ class PageCanvas(QWidget):
         painter.scale(self._zoom, self._zoom)
         preview = self.controller.preview_stroke
         if preview is not None:
-            draw_stroke(painter, preview)
+            draw_stroke(painter, preview, dark_ink if self._dark_ink() else None)
         if self.controller.laser_points:
+            laser_color = self.controller.color
+            if self._dark_ink():
+                laser_color = dark_ink(QColor(laser_color))
             draw_laser(
                 painter,
                 self.controller.laser_points,
                 QPointF(0, 0),
-                self.controller.color,
+                laser_color,
                 self.controller.width,
             )
         painter.restore()
@@ -210,7 +241,7 @@ class PageCanvas(QWidget):
         self._paint_eraser_cursor(painter)
         painter.end()
 
-    def _paint_grid(self, painter: QPainter, page: QRectF) -> None:
+    def _paint_grid(self, painter: QPainter, page: QRectF, dark: bool) -> None:
         if GRID_STEP * self._zoom < 9:
             return
         painter.save()
@@ -218,7 +249,7 @@ class PageCanvas(QWidget):
         painter.translate(PAGE_MARGIN, PAGE_MARGIN)
         painter.scale(self._zoom, self._zoom)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#D4D8DE"))
+        painter.setBrush(GRID_DARK if dark else GRID_LIGHT)
         radius = max(0.8, 1.1 / self._zoom)
         x = GRID_STEP
         while x < self._page_size.width():
@@ -418,6 +449,7 @@ class EditorToolbar(QFrame):
         self.setObjectName("editorBar")
         self.controller = controller
         self._buttons: dict[Tool, QToolButton] = {}
+        self._icon_names = {tool: icon_name for tool, icon_name, _label in EDITOR_TOOLS}
         self.eraser_button: EraserButton | None = None
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
@@ -425,7 +457,7 @@ class EditorToolbar(QFrame):
         self._width_popup: WidthPopup | None = None
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setContentsMargins(14, 5, 10, 5)
         layout.setSpacing(2)
 
         tone = icon_color().name()
@@ -478,6 +510,7 @@ class EditorToolbar(QFrame):
 
         self.grid_button = self._action("grid", tr("Show grid"), None, checkable=True)
         self.grid_button.toggled.connect(self.grid_toggled)
+        self.grid_button.toggled.connect(self._sync_grid_icon)
         self.zoom_out_button = self._action(
             "zoom_out", tr("Zoom out"), lambda: self.zoom_out_requested.emit()
         )
@@ -530,15 +563,12 @@ class EditorToolbar(QFrame):
 
     def refresh_icons(self) -> None:
         tone = icon_color().name()
-        for tool, icon_name, _label in EDITOR_TOOLS:
-            button = self._buttons.get(tool)
-            if button is not None:
-                button.setIcon(icon(icon_name, tone, 19))
+        self._refresh_tool_icons()
+        self._sync_grid_icon(self.grid_button.isChecked())
         for button, icon_name in (
             (self.undo_button, "undo"),
             (self.redo_button, "redo"),
             (self.clear_button, "trash"),
-            (self.grid_button, "grid"),
             (self.zoom_out_button, "zoom_out"),
             (self.zoom_in_button, "zoom_in"),
             (self.fit_button, "fit"),
@@ -580,7 +610,22 @@ class EditorToolbar(QFrame):
         button = self._buttons.get(tool)
         if button is not None and not button.isChecked():
             button.setChecked(True)
+        self._refresh_tool_icons()
         self._sync_width(self.controller.width)
+
+    def _refresh_tool_icons(self) -> None:
+        accent = self.palette().color(QPalette.ColorRole.Highlight).name()
+        tone = icon_color().name()
+        for tool, button in self._buttons.items():
+            name = self._icon_names[tool]
+            button.setIcon(icon(name, accent if button.isChecked() else tone, 19))
+
+    def _sync_grid_icon(self, checked: bool | None = None) -> None:
+        if checked is None:
+            checked = self.grid_button.isChecked()
+        accent = self.palette().color(QPalette.ColorRole.Highlight).name()
+        tone = icon_color().name()
+        self.grid_button.setIcon(icon("grid", accent if checked else tone, 19))
 
     def _sync_width(self, width: int) -> None:
         self.width_button.setText(f"{width}px")
@@ -609,6 +654,7 @@ class EditorToolbar(QFrame):
         self.grid_button.blockSignals(True)
         self.grid_button.setChecked(checked)
         self.grid_button.blockSignals(False)
+        self._sync_grid_icon(checked)
 
     def _open_color_popup(self) -> None:
         if self._color_popup is None:

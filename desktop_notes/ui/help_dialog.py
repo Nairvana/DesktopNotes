@@ -96,6 +96,9 @@ class HelpDialog(QDialog):
                             "Right-click eraser",
                             tr("Switch normal / whole-stroke erasing"),
                         ),
+                        ("Toolbar", tr("Save selected area and copy it")),
+                        (tr("Drag toolbar edge"), tr("Resize the toolbar")),
+                        (tr("Double-click handle"), tr("Reset the toolbar size")),
                     ],
                 ),
             ],
@@ -111,6 +114,7 @@ class HelpDialog(QDialog):
                         ("Ctrl+F", tr("Search notes")),
                         ("Ctrl+W", tr("Close window")),
                         ("Esc", tr("Hide the notebook window")),
+                        ("Right-click note", tr("Copy note to clipboard")),
                     ],
                 ),
                 (

@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPixmap, QScreen
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPixmap, QScreen
 from PySide6.QtWidgets import QApplication, QDialog
 
 from desktop_notes.core.controller import CanvasController
@@ -24,7 +24,7 @@ from desktop_notes.ui.toolbar_window import ToolbarWindow
 logger = logging.getLogger("desktop_notes.annotation")
 
 FREEZE_DELAY_MS = 180
-CAPTURE_DELAY_MS = 160
+CAPTURE_DELAY_MS = 60
 
 
 class AnnotationSession(QObject):
@@ -48,15 +48,16 @@ class AnnotationSession(QObject):
         self._visible = False
         self._frozen = False
         self._click_through = False
+        self._selecting = False
         self._capturing = False
         self._capture_token = 0
-        self._pending_export: tuple[str, QScreen] | None = None
+        self._pending_export: tuple[str, QScreen, QRectF | None] | None = None
         self._restore_after_capture = False
         self._active_screen: QScreen | None = None
 
         self.toolbar = ToolbarWindow(controller, settings)
-        self.toolbar.hide_requested.connect(self.hide)
-        self.toolbar.panel.copy_requested.connect(self.copy_to_clipboard)
+        self.toolbar.hide_requested.connect(self._on_hide_requested)
+        self.toolbar.panel.selection_requested.connect(self.begin_selection)
         self.toolbar.panel.save_to_notebook_requested.connect(self.save_to_notebook)
         self.toolbar.panel.freeze_toggled.connect(self.set_frozen)
         self.toolbar.panel.click_through_toggled.connect(self.set_click_through)
@@ -91,6 +92,10 @@ class AnnotationSession(QObject):
                 overlay = OverlayWindow(screen, self.controller)
                 overlay.hide_requested.connect(self.hide)
                 overlay.activated.connect(self._set_active_screen)
+                overlay.selection_completed.connect(
+                    lambda rect, source=overlay: self._finish_selection(source.screen, rect)
+                )
+                overlay.selection_cancelled.connect(self.cancel_selection)
                 self.overlays[key] = overlay
             else:
                 overlay.update_screen(screen)
@@ -153,6 +158,8 @@ class AnnotationSession(QObject):
             self._reveal()
 
     def hide(self) -> None:
+        if self._selecting:
+            self._exit_selection(show_toolbar=False)
         self._cancel_capture()
         was_visible = self._visible
         self.controller.finish_current()
@@ -176,17 +183,21 @@ class AnnotationSession(QObject):
 
     def _reset_modes(self) -> None:
         self._frozen = False
+        self._selecting = False
         self.toolbar.panel.set_frozen(False)
         self._click_through = False
         self.toolbar.panel.set_click_through(False)
         for overlay in self.overlays.values():
+            overlay.set_selection_mode(False)
             overlay.set_click_through(False)
             overlay.clear_frozen_background()
 
     def _reveal(self) -> None:
         was_visible = self._visible
+        self._clear_capture_masks()
         for overlay in self.overlays.values():
-            overlay.show()
+            if not overlay.isVisible():
+                overlay.show()
             overlay.raise_()
         self.toolbar.show_toolbar()
         self._apply_click_through()
@@ -198,6 +209,45 @@ class AnnotationSession(QObject):
         for overlay in self.overlays.values():
             overlay.hide()
         self.toolbar.hide_toolbar()
+
+    # ------------------------------------------------------------------ selection
+    def _on_hide_requested(self) -> None:
+        if self._selecting:
+            self.cancel_selection()
+        else:
+            self.hide()
+
+    def begin_selection(self) -> None:
+        if not self._visible or self._capturing or self._selecting:
+            return
+        if self._click_through:
+            self.set_click_through(False)
+        self.controller.finish_current()
+        self._selecting = True
+        self.toolbar.hide_toolbar()
+        for overlay in self.overlays.values():
+            overlay.set_selection_mode(True)
+        active = self._selection_overlay()
+        if active is not None:
+            active.grabKeyboard()
+        self.message.emit(tr("Drag to select an area - right-click or Esc to cancel"))
+
+    def cancel_selection(self) -> None:
+        if not self._selecting:
+            return
+        self._exit_selection(show_toolbar=True)
+        self.message.emit(tr("Selection cancelled"))
+
+    def _exit_selection(self, *, show_toolbar: bool) -> None:
+        self._selecting = False
+        for overlay in self.overlays.values():
+            overlay.set_selection_mode(False)
+        if show_toolbar and self._visible and not self._capturing:
+            self.toolbar.show_toolbar()
+
+    def _selection_overlay(self) -> OverlayWindow | None:
+        screen = self._export_screen()
+        return self.overlay_for_screen(screen) if screen is not None else None
 
     # ------------------------------------------------------------------ freeze
     def set_frozen(self, frozen: bool) -> None:
@@ -293,6 +343,7 @@ class AnnotationSession(QObject):
         self._capturing = False
         self._pending_export = None
         self._restore_after_capture = False
+        self._clear_capture_masks()
 
     # ------------------------------------------------------------------ text
     def _on_text_requested(self, point: object) -> None:
@@ -323,12 +374,6 @@ class AnnotationSession(QObject):
             overlay.rebuild()
 
     # ------------------------------------------------------------------ save & copy
-    def copy_to_clipboard(self) -> None:
-        if self._frozen:
-            self._export_frozen("copy")
-            return
-        self._start_live_export("copy")
-
     def save_to_notebook(self) -> None:
         if self.store is None:
             self.message.emit(tr("Notebook unavailable"))
@@ -338,18 +383,88 @@ class AnnotationSession(QObject):
             return
         self._start_live_export("note")
 
-    def _start_live_export(self, action: str) -> None:
-        if self._capturing:
+    def _finish_selection(self, screen: QScreen, rect: object) -> None:
+        if not self._selecting:
             return
-        screen = self._export_screen()
+        area = QRectF(rect).intersected(QRectF(screen.geometry()))
+        if area.width() < 4 or area.height() < 4:
+            self._exit_selection(show_toolbar=True)
+            self.message.emit(tr("Selection is too small"))
+            return
+        if self._frozen:
+            overlay = self.overlay_for_screen(screen)
+            background = overlay.frozen_background if overlay is not None else None
+            self._exit_selection(show_toolbar=True)
+            if background is None:
+                self.message.emit(tr("Screen capture failed"))
+                return
+            self._perform_region_export(screen, background, area)
+            return
+        self._exit_selection(show_toolbar=False)
+        self._hide_capture_surfaces(screen, area)
+        self._start_live_export("region", screen, area, surfaces_hidden=True)
+
+    def _hide_capture_surfaces(self, screen: QScreen, area: QRectF) -> None:
+        overlay = self.overlay_for_screen(screen)
+        if overlay is not None:
+            geometry = screen.geometry()
+            overlay.set_capture_mask(
+                QRectF(
+                    area.x() - geometry.x(),
+                    area.y() - geometry.y(),
+                    area.width(),
+                    area.height(),
+                )
+            )
+            overlay.repaint()
+        else:
+            for item in self.overlays.values():
+                item.hide()
+        if self.toolbar.isVisible() and self.toolbar.frameGeometry().intersects(
+            area.toAlignedRect()
+        ):
+            self.toolbar.hide_toolbar()
+
+    def _reveal_capture_surfaces(self, screen: QScreen) -> None:
+        overlay = self.overlay_for_screen(screen)
+        if overlay is not None:
+            overlay.set_capture_mask(None)
+            overlay.repaint()
+            if not overlay.isVisible():
+                overlay.show()
+                overlay.raise_()
+        if not self.toolbar.isVisible():
+            self.toolbar.show_toolbar()
+        self._apply_click_through()
+
+    def _clear_capture_masks(self) -> None:
+        for overlay in self.overlays.values():
+            overlay.set_capture_mask(None)
+
+    def _start_live_export(
+        self,
+        action: str,
+        screen: QScreen | None = None,
+        rect: QRectF | None = None,
+        *,
+        surfaces_hidden: bool = False,
+    ) -> None:
+        if self._capturing:
+            if surfaces_hidden:
+                self._clear_capture_masks()
+                if not self.toolbar.isVisible():
+                    self.toolbar.show_toolbar()
+            return
+        screen = screen or self._export_screen()
         if screen is None:
             self.message.emit(tr("No screen available"))
             return
         self._capturing = True
         self._restore_after_capture = self._visible
-        self._pending_export = (action, screen)
+        self._pending_export = (action, screen, rect)
         token = self._next_capture_token()
-        self._hide_ui()
+        if not surfaces_hidden:
+            self._hide_ui()
         QTimer.singleShot(CAPTURE_DELAY_MS, lambda: self._finish_live_export(token))
 
     def _finish_live_export(self, token: int) -> None:
@@ -360,12 +475,15 @@ class AnnotationSession(QObject):
         try:
             if pending is None:
                 return
-            action, screen = pending
+            action, screen, rect = pending
             pixmap = capture_screen(screen)
             if pixmap.isNull():
                 self.message.emit(tr("Screen capture failed"))
                 return
-            self._perform_export(action, screen, pixmap)
+            if action == "region" and self._restore_after_capture:
+                self._restore_after_capture = False
+                self._reveal_capture_surfaces(screen)
+            self._perform_export(action, screen, pixmap, rect)
         finally:
             self._capturing = False
             restore = self._restore_after_capture
@@ -373,40 +491,133 @@ class AnnotationSession(QObject):
             if restore:
                 self._reveal()
 
-    def _export_frozen(self, action: str) -> None:
+    def _export_frozen(self, action: str, rect: QRectF | None = None) -> None:
         screen = self._export_screen()
         overlay = self.overlay_for_screen(screen) if screen is not None else None
         background = overlay.frozen_background if overlay is not None else None
         if screen is None or background is None:
             self.message.emit(tr("Screen capture failed"))
             return
-        self._perform_export(action, screen, background)
+        self._perform_export(action, screen, background, rect)
 
     def _perform_export(
         self,
         action: str,
         screen: QScreen,
         background: QPixmap,
+        rect: QRectF | None = None,
     ) -> None:
         try:
+            if action == "region":
+                if rect is not None:
+                    self._perform_region_export(screen, background, rect)
+                return
             if action == "note":
+                rect = QRectF(screen.geometry())
+                scale = max(1.0, float(screen.devicePixelRatio()))
+                annotations = render_annotations(self.controller.document, rect, scale)
+                image = compose(annotations, rect, background=background)
                 note = self._note_from_screen(screen, background)
+                clipboard = QApplication.clipboard()
+                if clipboard is not None:
+                    clipboard.setPixmap(QPixmap.fromImage(image))
                 self.new_document()
                 self._restore_after_capture = False
-                self.message.emit(tr("Saved to notebook"))
+                self.message.emit(tr("Saved to notebook and copied to clipboard"))
                 self.note_saved.emit(note.id)
-                return
-            rect = QRectF(screen.geometry())
-            scale = max(1.0, float(screen.devicePixelRatio()))
-            annotations = render_annotations(self.controller.document, rect, scale)
-            image = compose(annotations, rect, background=background)
-            clipboard = QApplication.clipboard()
-            if clipboard is not None:
-                clipboard.setPixmap(QPixmap.fromImage(image))
-                self.message.emit(tr("Copied to clipboard"))
         except Exception:
             logger.exception("Annotation export failed")
             self.message.emit(tr("Export failed"))
+
+    def _perform_region_export(
+        self,
+        screen: QScreen,
+        background: QPixmap,
+        rect: QRectF,
+    ) -> Note | None:
+        try:
+            area = rect.intersected(QRectF(screen.geometry()))
+            if area.width() < 1 or area.height() < 1:
+                return None
+            scale = max(1.0, float(screen.devicePixelRatio()))
+            annotations = render_annotations(self.controller.document, area, scale)
+            cropped = self._crop_background(background, screen, area)
+            image = compose(annotations, area, background=cropped)
+            clipboard = QApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setPixmap(QPixmap.fromImage(image))
+            note = None
+            if self.store is not None:
+                note = self._note_from_region(screen, background, area)
+                self.message.emit(
+                    tr("Saved selection to notebook and copied to clipboard")
+                )
+            else:
+                self.message.emit(tr("Copied selection to clipboard"))
+            return note
+        except Exception:
+            logger.exception("Annotation region export failed")
+            self.message.emit(tr("Export failed"))
+            return None
+
+    def _crop_background(
+        self,
+        background: QPixmap,
+        screen: QScreen,
+        rect: QRectF,
+    ) -> QImage:
+        image = background.toImage()
+        geometry = screen.geometry()
+        scale_x = image.width() / max(1, geometry.width())
+        scale_y = image.height() / max(1, geometry.height())
+        local = QRectF(
+            rect.x() - geometry.x(),
+            rect.y() - geometry.y(),
+            rect.width(),
+            rect.height(),
+        )
+        crop = QRectF(
+            local.x() * scale_x,
+            local.y() * scale_y,
+            local.width() * scale_x,
+            local.height() * scale_y,
+        ).toAlignedRect()
+        return image.copy(crop.intersected(image.rect()))
+
+    def _note_from_region(
+        self,
+        screen: QScreen,
+        background: QPixmap,
+        rect: QRectF,
+    ) -> Note:
+        if self.store is None:
+            raise RuntimeError("Notebook store is not available")
+        title = f"{tr('Screen selection')} {datetime.now():%Y-%m-%d %H:%M}"
+        note = Note.new(
+            title,
+            float(max(1, round(rect.width()))),
+            float(max(1, round(rect.height()))),
+        )
+        for stroke in self.controller.document.strokes:
+            if not stroke.bounds().intersects(rect):
+                continue
+            note.document.add(
+                Stroke(
+                    tool=stroke.tool,
+                    color=QColor(stroke.color),
+                    width=stroke.width,
+                    points=[
+                        QPointF(point.x() - rect.x(), point.y() - rect.y())
+                        for point in stroke.points
+                    ],
+                    opacity=stroke.opacity,
+                    text=stroke.text,
+                    font_size=stroke.font_size,
+                )
+            )
+        note.background = self._crop_background(background, screen, rect)
+        self.store.save(note, note_thumbnail(note))
+        return note
 
     def _note_from_screen(self, screen: QScreen, background: QPixmap) -> Note:
         if self.store is None:

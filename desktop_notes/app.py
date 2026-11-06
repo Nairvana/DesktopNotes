@@ -146,6 +146,7 @@ class DesktopNotesApp(QObject):
         self.notebook.settings_requested.connect(self.show_settings)
         self.notebook.message.connect(self._notify)
         self.notebook.restored.connect(self._on_notebook_restored)
+        self.notebook.quit_requested.connect(self.app.quit)
         self.annotation_controller.eraser_mode_changed.connect(
             self.notebook.set_eraser_mode
         )

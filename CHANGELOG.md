@@ -5,6 +5,109 @@ All notable changes to Desktop Notes are documented here. The format follows
 semantic-looking version numbers while the application is distributed as
 freeware.
 
+## [2.0.15] - 2026-11-06
+
+### Changed
+
+- Dark mode now uses a proper dark workspace: a dark paper surface with a
+  lighter rim, a softer shadow and a subdued dot grid. Black and dark ink is
+  automatically lifted toward a light tone so notes stay readable, while
+  colored ink keeps its hue. Live previews and the laser pointer follow the
+  same mapping.
+- Notes with a screenshot background keep their original ink colors, and
+  exports or stored thumbnails still use the white page and original colors.
+- Switching themes now rebuilds the page ink immediately instead of waiting for
+  the next note.
+
+## [2.0.14] - 2026-11-06
+
+### Changed
+
+- Refreshed the interface with a Microsoft 365 OneNote-inspired design: a
+  purple accent, warm neutral chrome, a flat section tab, a pill search field,
+  and a library list with title, date and thumbnail rows plus a purple
+  selection bar.
+- The editor gained a ribbon-style toolbar and a white page header showing the
+  note title and modified time; the empty state now uses an accent notebook
+  badge.
+- Active tools in both the editor and the annotation toolbar are highlighted in
+  the accent color instead of staying neutral.
+
+### Fixed
+
+- Page thumbnails in the dark theme are dimmed with a subtle outline so they no
+  longer glare in the library.
+- The start-minimized setting showed an unrelated English tray message instead
+  of its own label.
+- The data folder field shows the beginning of the path instead of scrolling
+  to the end.
+
+## [2.0.13] - 2026-11-06
+
+### Fixed
+
+- Region selection no longer flickers while dragging. The overlay only repaints
+  the changed part of the selection instead of the whole screen on every mouse
+  move, and starting a drag no longer triggers an unnecessary full-screen
+  repaint.
+- Finishing a live selection no longer unmaps the full-screen overlay or hides
+  annotations outside the selection. Only the selected rectangle is cleared in
+  place for the grab, the compositor is flushed first, and the annotation layer
+  plus toolbar return before the note is written, so the screen no longer
+  blinks as a whole.
+
+## [2.0.12] - 2026-11-06
+
+### Added
+
+- The annotation toolbar can now be resized by dragging its edges or the
+  bottom-right handle. Size is constrained to sane minimums and the current
+  screen, and is remembered between sessions. Double-click the move handle to
+  restore the default size.
+- The toolbar uses a flow layout: when it gets narrower, buttons wrap onto new
+  rows instead of being clipped, and separators are hidden at row boundaries.
+  Dragging the height taller centers the content vertically.
+
+## [2.0.11] - 2026-11-06
+
+### Changed
+
+- Closing the notebook window now exits the application completely. Minimizing
+  or hiding the window with `Esc` keeps it running in the tray with global
+  hotkeys. The 2.0.10 first-close tray hint was removed.
+
+## [2.0.10] - 2026-11-06
+
+### Added
+
+- The first time the notebook window is closed, the tray icon is re-shown and
+  a tray notification explains that the app keeps running in the tray and how
+  to quit completely.
+
+## [2.0.9] - 2026-11-06
+
+### Changed
+
+- Saving the whole screen to the notebook now also copies the composed image to
+  the clipboard, matching Save selected area.
+
+## [2.0.8] - 2026-11-06
+
+### Changed
+
+- Removed the standalone Copy button from the annotation toolbar. Save selected
+  area now copies by default while also saving the region to the notebook.
+
+## [2.0.7] - 2026-11-06
+
+### Added
+
+- The annotation toolbar has a Save selected area action: drag a rectangle to
+  save that region as a new notebook note and copy the same image to the
+  clipboard. Right-click or `Esc` cancels; existing annotations are kept.
+- Right-clicking a note in the notebook library now offers Copy to clipboard,
+  which copies the note background and ink as an image.
+
 ## [2.0.6] - 2026-10-31
 
 ### Fixed
