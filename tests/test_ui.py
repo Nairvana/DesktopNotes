@@ -47,7 +47,14 @@ from desktop_notes.ui.pickers import ColorPopup, LiveColorDialog, WidthPopup
 from desktop_notes.ui.settings_dialog import SettingsDialog
 from desktop_notes.ui.theme import apply_theme
 from desktop_notes.ui.tool_panel import ToolPanel
-from desktop_notes.ui.toolbar_window import ToolbarWindow
+from desktop_notes.ui.toolbar_items import (
+    DEFAULT_TOOLBAR_ORDER,
+    ORDER_SETTING,
+    TOOLBAR_ITEMS,
+    parse_toolbar_order,
+    serialize_toolbar_order,
+)
+from desktop_notes.ui.toolbar_window import MIN_TOOLBAR_SIZE, ToolbarWindow
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
@@ -119,8 +126,23 @@ def test_help_dialog_lists_shortcuts(qapp, settings):
     assert global_rows[settings.hotkeys()["freeze"]] == "Freeze the screen"
 
     annotation = help_rows(dialog.annotation_tree)
-    for key in ("P", "H", "E", "L", "R", "O", "A", "T", "G", "Esc", "Wheel", "Shift+Wheel"):
+    for key in (
+        "P / B",
+        "H",
+        "E",
+        "L",
+        "R",
+        "O",
+        "A",
+        "T",
+        "G",
+        "I",
+        "Esc",
+        "Wheel",
+        "Shift+Wheel",
+    ):
         assert key in annotation
+    assert annotation["I"] == "Toggle click-through"
     assert annotation["Right-click eraser"] == "Switch normal / whole-stroke erasing"
     assert annotation["Ctrl+Y / Ctrl+Shift+Z"] == "Redo"
     assert annotation["Toolbar"] == "Save selected area and copy it"
@@ -277,12 +299,13 @@ def test_annotation_toolbar_contains_every_action(qapp, settings):
         assert panel.isAncestorOf(widget)
         assert widget.toolTip()
     assert panel.findChildren(QToolButton)
-    assert panel.sizeHint().width() > 800
+    assert panel.sizeHint().width() > 600
     assert not panel.resize_grip.isHidden()
     panel.deleteLater()
 
     toolbar = ToolbarWindow(controller, settings)
-    assert toolbar.width() >= 160
+    assert toolbar.width() >= 240
+    assert toolbar.width() <= 460
     assert toolbar.height() > 30
     toolbar.deleteLater()
 
@@ -297,7 +320,7 @@ def test_annotation_toolbar_reflows_when_narrow(qapp, settings):
     narrow_height = toolbar.panel.heightForWidth(260)
     assert narrow_height > wide_height
 
-    toolbar.set_toolbar_size(260, 10, save=False)
+    toolbar.set_toolbar_size(260, save=False)
     qapp.processEvents()
     assert toolbar.width() == 260
     assert toolbar.height() == narrow_height
@@ -308,6 +331,215 @@ def test_annotation_toolbar_reflows_when_narrow(qapp, settings):
         for button in (panel.undo_button, panel.clear_button, panel.notebook_button)
     }
     assert len(rows) > 1
+    assert panel._buttons[Tool.PEN].geometry().top() < panel.undo_button.geometry().top()
+    toolbar.deleteLater()
+
+
+def test_annotation_toolbar_auto_height_tracks_wrapping(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+
+    wide_height = toolbar.panel.heightForWidth(440)
+    narrow_height = toolbar.panel.heightForWidth(240)
+    assert narrow_height > wide_height
+
+    toolbar._start_resize("r", QPoint(440, 10))
+    toolbar._resize_to(QPoint(240, 10))
+    toolbar._finish_resize()
+    assert toolbar.width() == 240
+    assert toolbar.height() == narrow_height
+
+    toolbar._start_resize("r", QPoint(240, 10))
+    toolbar._resize_to(QPoint(440, 10))
+    toolbar._finish_resize()
+    assert toolbar.width() == 440
+    assert toolbar.height() == wide_height
+
+    toolbar._start_resize("r", QPoint(440, 10))
+    toolbar._resize_to(QPoint(440, 400))
+    toolbar._finish_resize()
+    assert toolbar.height() == wide_height
+    toolbar.deleteLater()
+
+
+def test_annotation_toolbar_ignores_stale_height(qapp, settings):
+    settings.set("toolbar/width", 240)
+    settings.set("toolbar/height", 265)
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    assert toolbar.width() == 240
+    assert toolbar.height() == toolbar.panel.heightForWidth(240)
+    toolbar.deleteLater()
+
+
+def test_annotation_toolbar_reload_order_refits_height(qapp, settings):
+    settings.set("toolbar/width", 240)
+    settings.set("toolbar/height", 265)
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    before = toolbar.height()
+    assert before == toolbar.panel.heightForWidth(240)
+
+    settings.set(ORDER_SETTING, serialize_toolbar_order(["pen", "eraser", "hide"]))
+    toolbar.reload_order()
+    assert toolbar.height() == max(
+        toolbar.minimumHeight(), toolbar.panel.heightForWidth(240)
+    )
+    assert toolbar.height() < before
+    toolbar.deleteLater()
+
+
+def test_annotation_toolbar_edge_drag_resizes(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+
+    start = QPoint(toolbar.width() - 3, toolbar.height() // 2)
+    finish = start - QPoint(100, 0)
+    QTest.mousePress(toolbar.panel, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    QTest.mouseMove(toolbar.panel, finish)
+    QTest.mouseRelease(toolbar.panel, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, finish)
+    qapp.processEvents()
+    assert toolbar.width() == 340
+    assert toolbar.height() == toolbar.panel.heightForWidth(340)
+    assert toolbar._resize_mode == ""
+
+    QTest.mouseClick(
+        toolbar.panel._buttons[Tool.ERASER],
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(15, 15),
+    )
+    qapp.processEvents()
+    assert controller.tool is Tool.ERASER
+    toolbar.deleteLater()
+
+
+def test_toolbar_content_clears_the_resize_grip(qapp):
+    controller = CanvasController(Document(800, 600))
+    panel = ToolPanel(controller)
+    panel.set_order(
+        ["pen", "eraser", "color", "width", "clear", "click_through", "select", "save"]
+    )
+    panel.resize(240, panel.heightForWidth(240))
+    panel.show()
+    qapp.processEvents()
+    grip = panel.resize_grip.geometry()
+    for widget in panel._widgets.values():
+        if widget.isVisible():
+            assert not widget.geometry().intersects(grip)
+    panel.deleteLater()
+
+
+def test_hidden_active_tool_refits_toolbar(qapp, settings):
+    settings.set(ORDER_SETTING, serialize_toolbar_order(["eraser", "hide"]))
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+
+    controller.set_tool(Tool.LINE)
+    qapp.processEvents()
+    assert not toolbar.panel._buttons[Tool.LINE].isHidden()
+    assert toolbar.height() == max(
+        toolbar.minimumHeight(), toolbar.panel.heightForWidth(toolbar.width())
+    )
+    toolbar.deleteLater()
+
+
+def test_toolbar_panel_follows_window_resize(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+
+    toolbar.resize(300, 120)
+    qapp.processEvents()
+    assert toolbar.panel.size() == toolbar.size()
+    narrow = toolbar.panel.save_button.geometry()
+
+    toolbar.resize(600, 120)
+    qapp.processEvents()
+    assert toolbar.panel.size() == toolbar.size()
+    assert toolbar.panel.save_button.geometry() != narrow
+    assert toolbar.panel.resize_grip.geometry().right() < toolbar.panel.width()
+
+    toolbar._apply_size(240)
+    qapp.processEvents()
+    assert toolbar.panel.size() == toolbar.size()
+    grip = toolbar.panel.resize_grip.geometry()
+    for widget in toolbar.panel._widgets.values():
+        if widget.isVisible():
+            assert not widget.geometry().intersects(grip)
+    toolbar.deleteLater()
+
+
+def test_annotation_toolbar_tools_shift_with_width(qapp, settings):
+    settings.set(
+        ORDER_SETTING,
+        serialize_toolbar_order(
+            ["pen", "eraser", "color", "width", "clear", "click_through", "select", "save"]
+        ),
+    )
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+
+    toolbar.set_toolbar_size(700, save=False)
+    qapp.processEvents()
+    wide_pen = toolbar.panel._widgets["pen"].geometry()
+    wide_save = toolbar.panel._widgets["save"].geometry()
+    wide_height = toolbar.height()
+    assert wide_save.top() == wide_pen.top()
+
+    toolbar.set_toolbar_size(280, save=False)
+    qapp.processEvents()
+    narrow_pen = toolbar.panel._widgets["pen"].geometry()
+    narrow_save = toolbar.panel._widgets["save"].geometry()
+    assert toolbar.height() > wide_height
+    assert narrow_pen.x() != wide_pen.x()
+    assert narrow_save.x() != wide_save.x()
+    assert narrow_save.top() > narrow_pen.top()
+    toolbar.deleteLater()
+
+
+def test_annotation_toolbar_can_collapse_to_one_column(qapp, settings):
+    settings.set(
+        ORDER_SETTING,
+        serialize_toolbar_order(
+            ["pen", "eraser", "color", "width", "clear", "click_through", "select", "save"]
+        ),
+    )
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+
+    toolbar.set_toolbar_size(10, save=False)
+    qapp.processEvents()
+    assert toolbar.width() == MIN_TOOLBAR_SIZE.width()
+    panel = toolbar.panel
+    buttons = [panel._widgets[key] for key in panel.order if key in panel._widgets]
+    tops = [button.geometry().top() for button in buttons]
+    assert tops == sorted(tops)
+    assert len(set(tops)) == len(tops)
+    assert len({button.geometry().x() for button in buttons}) == 1
+    assert toolbar.height() > 200
+
+    grip = panel.resize_grip.geometry()
+    for widget in panel._widgets.values():
+        if widget.isVisible():
+            assert not widget.geometry().intersects(grip)
+
+    toolbar.set_toolbar_size(440, save=False)
+    qapp.processEvents()
+    assert toolbar.height() == max(
+        MIN_TOOLBAR_SIZE.height(), panel.heightForWidth(440)
+    )
     toolbar.deleteLater()
 
 
@@ -315,32 +547,31 @@ def test_annotation_toolbar_size_limits_and_persistence(qapp, settings):
     controller = CanvasController(Document(800, 600))
     toolbar = ToolbarWindow(controller, settings)
 
-    toolbar.set_toolbar_size(10, 10)
-    assert toolbar.width() >= 160
-    assert toolbar.height() >= 52
-    assert toolbar.width() == 160
+    toolbar.set_toolbar_size(10)
+    assert toolbar.width() == MIN_TOOLBAR_SIZE.width()
+    assert toolbar.height() == max(
+        MIN_TOOLBAR_SIZE.height(),
+        toolbar.panel.heightForWidth(MIN_TOOLBAR_SIZE.width()),
+    )
 
-    toolbar.set_toolbar_size(420, 240)
+    toolbar.set_toolbar_size(420)
     assert toolbar.width() == 420
-    assert toolbar.height() == 240
-    toolbar._start_resize("br", QPoint(500, 500))
+    assert toolbar.height() == toolbar.panel.heightForWidth(420)
+    toolbar._start_resize("r", QPoint(500, 500))
     toolbar._resize_to(QPoint(560, 530))
     toolbar._finish_resize()
     saved_width = toolbar.width()
-    saved_height = toolbar.height()
     assert saved_width == 480
-    assert saved_height == 270
+    assert toolbar.height() == toolbar.panel.heightForWidth(saved_width)
     assert settings.get_int("toolbar/width") == saved_width
-    assert settings.get_int("toolbar/height") == saved_height
+    assert settings.get_int("toolbar/height") == toolbar.height()
 
     restored = ToolbarWindow(controller, settings)
     assert restored.width() == saved_width
-    assert restored.height() == saved_height
+    assert restored.height() == restored.panel.heightForWidth(saved_width)
 
     restored.reset_toolbar_size()
-    natural = restored.panel.sizeHint().width()
-    max_width, _max_height = restored._screen_bounds()
-    assert restored.width() == min(natural, max_width)
+    assert restored.width() == 440
     assert restored.height() == restored.panel.heightForWidth(restored.width())
 
     toolbar.deleteLater()
@@ -462,7 +693,7 @@ def test_notebook_minimizes_for_annotation_and_restores(qapp, paths, settings):
     assert window.isMinimized()
 
     restored: list[bool] = []
-    window.restored.connect(lambda: restored.append(True))
+    window.activated.connect(lambda: restored.append(True))
     window.showNormal()
     qapp.processEvents()
     assert restored == [True]
@@ -471,7 +702,8 @@ def test_notebook_minimizes_for_annotation_and_restores(qapp, paths, settings):
     window.deleteLater()
 
 
-def test_annotation_mode_keeps_taskbar_entry(qapp, paths, settings):
+def test_annotation_mode_keeps_taskbar_entry(qapp, paths, settings, monkeypatch):
+    monkeypatch.setattr("desktop_notes.app.foreground_is_external", lambda: None)
     app_window = DesktopNotesApp(
         qapp,
         paths,
@@ -488,11 +720,41 @@ def test_annotation_mode_keeps_taskbar_entry(qapp, paths, settings):
     assert app_window.annotation.visible
     assert app_window.notebook.isMinimized()
 
-    # Clicking the taskbar button restores the notebook and leaves annotation.
+    # Clicking the taskbar button restores the notebook and parks the desktop
+    # toolbar instead of leaving annotation mode.
     app_window.notebook.showNormal()
     qapp.processEvents()
-    assert not app_window.annotation.visible
+    assert app_window.annotation.visible
+    assert app_window.annotation.suspended
+    assert not app_window.annotation.toolbar.isVisible()
+    overlays = app_window.annotation.overlays.values()
+    assert not any(overlay.isVisible() for overlay in overlays)
     assert app_window.notebook.isVisible() and not app_window.notebook.isMinimized()
+
+    # Another application coming forward brings the toolbar back.
+    app_window._on_focus_window_changed(object())  # a window inside this app
+    assert app_window.annotation.suspended
+    app_window._on_focus_window_changed(None)  # no window of ours has focus
+    qapp.processEvents()
+    assert not app_window.annotation.suspended
+    assert app_window.annotation.toolbar.isVisible()
+
+    app_window.annotation.suspend()
+    app_window._on_application_state_changed(Qt.ApplicationState.ApplicationActive)
+    assert app_window.annotation.suspended
+    app_window._on_application_state_changed(Qt.ApplicationState.ApplicationInactive)
+    qapp.processEvents()
+    assert not app_window.annotation.suspended
+
+    # A native dialog owned by this process keeps the session parked.
+    app_window.annotation.suspend()
+    monkeypatch.setattr("desktop_notes.app.foreground_is_external", lambda: False)
+    app_window._on_focus_window_changed(None)
+    assert app_window.annotation.suspended
+    monkeypatch.setattr("desktop_notes.app.foreground_is_external", lambda: True)
+    app_window._on_focus_window_changed(None)
+    qapp.processEvents()
+    assert not app_window.annotation.suspended
 
     app_window.shutdown()
     app_window.notebook.deleteLater()
@@ -500,7 +762,10 @@ def test_annotation_mode_keeps_taskbar_entry(qapp, paths, settings):
 
 def test_settings_dialog_tabs_and_hotkeys(qapp, paths, settings):
     dialog = SettingsDialog(settings, paths, hotkey_rebinder=lambda _specs: [])
-    assert dialog.tabs.count() == 3
+    assert dialog.tabs.count() == 4
+    assert dialog.order_list.count() + dialog.available_list.count() == len(
+        TOOLBAR_ITEMS
+    )
     hotkeys, errors = dialog._collect_hotkeys()
     assert not errors
     assert set(hotkeys) == {"annotate", "freeze", "notebook"}
@@ -533,6 +798,15 @@ def test_toolbar_tool_shortcuts(qapp, settings):
     assert controller.tool is Tool.HIGHLIGHTER
     QTest.keyClick(toolbar, Qt.Key.Key_G)
     assert controller.tool is Tool.LASER
+    QTest.keyClick(toolbar, Qt.Key.Key_B)
+    assert controller.tool is Tool.PEN
+    QTest.keyClick(toolbar, Qt.Key.Key_E)
+    assert controller.tool is Tool.ERASER
+
+    toggles: list[bool] = []
+    toolbar.click_through_toggle_requested.connect(lambda: toggles.append(True))
+    QTest.keyClick(toolbar, Qt.Key.Key_I)
+    assert toggles
     toolbar.deleteLater()
 
 
@@ -552,9 +826,54 @@ def test_annotation_session_overlay_and_undo(qapp, settings):
 
     controller.undo()
     assert controller.document.strokes == []
+
+    QTest.keyClick(session.toolbar, Qt.Key.Key_I)
+    assert session.click_through
+    QTest.keyClick(session.toolbar, Qt.Key.Key_I)
+    assert not session.click_through
+    QTest.keyClick(overlay, Qt.Key.Key_I)
+    assert session.click_through
+    QTest.keyClick(overlay, Qt.Key.Key_H)
+    assert controller.tool is Tool.HIGHLIGHTER
+    QTest.keyClick(overlay, Qt.Key.Key_B)
+    assert controller.tool is Tool.PEN
     session.hide()
     qapp.processEvents()
     assert not session.visible
+    session.toolbar.deleteLater()
+
+
+def test_annotation_suspend_keeps_session_for_resume(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    session = AnnotationSession(controller, settings)
+    session.show()
+    qapp.processEvents()
+    draw(controller)
+    overlay = next(iter(session.overlays.values()))
+    session.set_click_through(True)
+
+    session.suspend()
+    qapp.processEvents()
+    assert session.visible and session.suspended
+    assert not session.toolbar.isVisible()
+    assert not overlay.isVisible()
+    assert len(controller.document.strokes) == 1
+
+    session.resume()
+    qapp.processEvents()
+    assert not session.suspended
+    assert session.toolbar.isVisible()
+    assert overlay.isVisible()
+    assert session.click_through
+    assert not overlay._renderer.cache.isNull()
+
+    # An explicit hide drops the parked session as well as the windows.
+    session.suspend()
+    session.hide()
+    qapp.processEvents()
+    assert not session.visible
+    assert not session.suspended
+    assert not session.click_through
     session.toolbar.deleteLater()
 
 
@@ -935,6 +1254,54 @@ def test_annotation_selection_can_be_cancelled(qapp, settings):
     session.toolbar.deleteLater()
 
 
+def test_selection_restores_click_through(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    session = AnnotationSession(controller, settings)
+    session.show()
+    qapp.processEvents()
+    session.set_click_through(True)
+    assert session.click_through
+
+    session.begin_selection()
+    # The overlays need the mouse while the region is dragged.
+    assert not session.click_through
+    assert session._click_through_paused
+
+    session.cancel_selection()
+    assert session.click_through
+    assert not session._click_through_paused
+    assert session.overlay_for_screen(QGuiApplication.primaryScreen())._click_through
+    session.hide()
+    session.toolbar.deleteLater()
+
+
+def test_selection_export_keeps_click_through(qapp, settings, monkeypatch):
+    controller = CanvasController(Document(800, 600))
+    session = AnnotationSession(controller, settings)
+    session.show()
+    qapp.processEvents()
+    screen = QGuiApplication.primaryScreen()
+    pixmap = QPixmap(screen.geometry().size())
+    pixmap.fill(QColor("#334455"))
+    monkeypatch.setattr(
+        "desktop_notes.ui.annotation.capture_screen",
+        lambda _screen: pixmap,
+    )
+    monkeypatch.setattr(session, "_perform_export", lambda *_args, **_kwargs: None)
+    session.set_click_through(True)
+    session.begin_selection()
+    session._finish_selection(
+        screen,
+        QRectF(screen.geometry().x() + 20, screen.geometry().y() + 20, 140, 100),
+    )
+    session._finish_live_export(session._capture_token)
+    qapp.processEvents()
+    assert session.click_through
+    assert not session._click_through_paused
+    session.hide()
+    session.toolbar.deleteLater()
+
+
 def test_notebook_context_menu_copies_note(qapp, paths, settings, monkeypatch):
     store = NotebookStore(paths)
     store.ensure_welcome()
@@ -1168,3 +1535,178 @@ def test_background_notes_keep_original_ink_in_dark_mode(qapp):
 
     canvas.deleteLater()
     apply_theme(qapp, "light")
+
+
+def test_annotation_toolbar_tracks_tool_and_color_state(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    toolbar = ToolbarWindow(controller, settings)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+    panel = toolbar.panel
+
+    controller.set_tool(Tool.RECT)
+    assert panel._buttons[Tool.RECT].isChecked()
+    assert sum(button.isChecked() for button in panel._buttons.values()) == 1
+    assert not panel._buttons[Tool.PEN].isChecked()
+
+    controller.set_tool(Tool.ERASER)
+    assert panel._buttons[Tool.ERASER].isChecked()
+    assert panel.eraser_button is not None
+    assert not panel.eraser_button.stroke_mode
+    controller.toggle_eraser_mode()
+    assert panel.eraser_button.stroke_mode
+
+    controller.set_color(QColor("#1E88E5"))
+    assert "#1e88e5" in panel.color_button.styleSheet().lower()
+
+    toolbar.hide()
+    controller.set_tool(Tool.LASER)
+    toolbar.show_toolbar()
+    qapp.processEvents()
+    assert panel._buttons[Tool.LASER].isChecked()
+    assert sum(button.isChecked() for button in panel._buttons.values()) == 1
+
+    toolbar.deleteLater()
+
+
+def test_page_canvas_pen_shortcut_alias(qapp):
+    controller = CanvasController(Document(800, 600))
+    canvas = PageCanvas(controller)
+    canvas.show()
+    canvas.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(canvas, Qt.Key.Key_H)
+    assert controller.tool is Tool.HIGHLIGHTER
+    QTest.keyClick(canvas, Qt.Key.Key_B)
+    assert controller.tool is Tool.PEN
+    QTest.keyClick(canvas, Qt.Key.Key_E)
+    assert controller.tool is Tool.ERASER
+    canvas.deleteLater()
+
+
+def test_toolbar_order_parsing_and_serialization():
+    assert parse_toolbar_order("") == list(DEFAULT_TOOLBAR_ORDER)
+    assert parse_toolbar_order(None) == list(DEFAULT_TOOLBAR_ORDER)
+    assert parse_toolbar_order("[]") == []
+    custom = ["eraser", "pen", "hide"]
+    assert parse_toolbar_order(serialize_toolbar_order(custom)) == custom
+    assert parse_toolbar_order("pen,pen,unknown") == ["pen"]
+
+
+def test_toolbar_panel_applies_custom_order_and_removal(qapp):
+    controller = CanvasController(Document(800, 600))
+    panel = ToolPanel(controller)
+    panel.set_order(["eraser", "pen", "hide"])
+    assert panel.order == ("eraser", "pen", "hide")
+    assert not panel._buttons[Tool.ERASER].isHidden()
+    assert not panel._buttons[Tool.PEN].isHidden()
+    assert panel._buttons[Tool.HIGHLIGHTER].isHidden()
+    assert not panel.hide_button.isHidden()
+    assert panel.color_button.isHidden()
+
+    panel.show()
+    panel.resize(440, panel.heightForWidth(440))
+    qapp.processEvents()
+    assert (
+        panel._buttons[Tool.ERASER].geometry().x()
+        < panel._buttons[Tool.PEN].geometry().x()
+    )
+
+    panel.set_order([])
+    assert panel.order == ()
+    assert not panel._buttons[Tool.PEN].isHidden()
+    assert panel._buttons[Tool.PEN].isChecked()
+    assert all(
+        widget.isHidden()
+        for key, widget in panel._widgets.items()
+        if key != "pen"
+    )
+    panel.deleteLater()
+
+
+def test_hidden_active_tool_stays_visible_as_indicator(qapp):
+    controller = CanvasController(Document(800, 600))
+    panel = ToolPanel(controller)
+    panel.set_order(["eraser", "hide"])
+    controller.set_tool(Tool.ERASER)
+    qapp.processEvents()
+    assert not panel._buttons[Tool.ERASER].isHidden()
+    assert panel._buttons[Tool.PEN].isHidden()
+
+    controller.set_tool(Tool.LINE)
+    qapp.processEvents()
+    assert panel._buttons[Tool.PEN].isHidden()
+    assert not panel._buttons[Tool.LINE].isHidden()
+    assert panel._buttons[Tool.LINE].isChecked()
+    assert sum(button.isChecked() for button in panel._buttons.values()) == 1
+
+    controller.set_tool(Tool.ERASER)
+    qapp.processEvents()
+    assert panel._buttons[Tool.LINE].isHidden()
+    assert panel._buttons[Tool.ERASER].isChecked()
+    panel.deleteLater()
+
+
+def test_toolbar_window_loads_and_reloads_custom_order(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    settings.set(ORDER_SETTING, serialize_toolbar_order(["eraser", "pen", "hide"]))
+    toolbar = ToolbarWindow(controller, settings)
+    assert toolbar.panel.order == ("eraser", "pen", "hide")
+
+    settings.set(ORDER_SETTING, serialize_toolbar_order(["notebook", "redo"]))
+    toolbar.reload_order()
+    assert toolbar.panel.order == ("notebook", "redo")
+    assert not toolbar.panel.notebook_button.isHidden()
+    assert not toolbar.panel._buttons[Tool.PEN].isHidden()
+    assert toolbar.panel._buttons[Tool.PEN].isChecked()
+    assert "not in toolbar" in toolbar.panel._buttons[Tool.PEN].toolTip()
+    assert toolbar.panel._buttons[Tool.LINE].isHidden()
+    toolbar.deleteLater()
+
+
+def test_settings_toolbar_components_move_and_persist(qapp, paths, settings):
+    controller = CanvasController(Document(800, 600))
+    dialog = SettingsDialog(settings, paths, hotkey_rebinder=lambda _specs: [])
+    assert dialog.order_list.count() == len(DEFAULT_TOOLBAR_ORDER)
+    assert dialog.available_list.count() == 0
+    assert dialog.order_list.allow_reorder
+    assert not dialog.available_list.allow_reorder
+    assert dialog.available_list.dragEnabled()
+    assert dialog.available_list.acceptDrops()
+
+    pen_item = dialog.order_list.item(dialog.order_list.find_key("pen"))
+    dialog._remove_from_sequence(pen_item)
+    assert dialog.available_list.find_key("pen") >= 0
+    assert "pen" not in dialog._toolbar_order()
+
+    available_pen = dialog.available_list.item(dialog.available_list.find_key("pen"))
+    dialog._add_to_sequence(available_pen)
+    assert dialog._toolbar_order()[-1] == "pen"
+    dialog._move_key("pen", dialog.order_list, 0)
+    assert dialog._toolbar_order()[0] == "pen"
+
+    dialog._store_order()
+    settings.sync()
+    toolbar = ToolbarWindow(controller, settings)
+    assert toolbar.panel.order == tuple(dialog._toolbar_order())
+
+    highlighter = dialog.order_list.item(dialog.order_list.find_key("highlighter"))
+    dialog._remove_from_sequence(highlighter)
+    dialog._store_order()
+    settings.sync()
+    toolbar.reload_order()
+    assert toolbar.panel.order == tuple(dialog._toolbar_order())
+    assert toolbar.panel._buttons[Tool.HIGHLIGHTER].isHidden()
+
+    dialog.order_list.clear()
+    dialog._store_order()
+    settings.sync()
+    toolbar.reload_order()
+    assert toolbar.panel.order == ()
+    assert parse_toolbar_order(str(settings.get(ORDER_SETTING, ""))) == []
+
+    dialog._reset_order()
+    assert dialog._toolbar_order() == list(DEFAULT_TOOLBAR_ORDER)
+    assert dialog.available_list.count() == 0
+    dialog.deleteLater()
+    toolbar.deleteLater()

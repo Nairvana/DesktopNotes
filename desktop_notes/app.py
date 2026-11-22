@@ -18,6 +18,7 @@ from desktop_notes.core.controller import CanvasController
 from desktop_notes.core.model import Document
 from desktop_notes.core.tools import Tool
 from desktop_notes.i18n import tr
+from desktop_notes.platform_win.foreground import foreground_is_external
 from desktop_notes.platform_win.hotkeys import HotkeyError, HotkeyManager
 from desktop_notes.platform_win.single_instance import SingleInstanceGuard
 from desktop_notes.services.exporter import render_annotations
@@ -35,6 +36,7 @@ from desktop_notes.ui.icons import app_icon
 from desktop_notes.ui.notebook_window import NotebookWindow
 from desktop_notes.ui.settings_dialog import SettingsDialog
 from desktop_notes.ui.theme import apply_theme
+from desktop_notes.ui.toolbar_items import TOOLBAR_ITEMS
 from desktop_notes.ui.tray import TrayIcon
 from desktop_notes.version import APP_ID, APP_NAME, ORG_NAME, __version__
 
@@ -145,7 +147,7 @@ class DesktopNotesApp(QObject):
         self.notebook.annotate_requested.connect(self.show_annotation)
         self.notebook.settings_requested.connect(self.show_settings)
         self.notebook.message.connect(self._notify)
-        self.notebook.restored.connect(self._on_notebook_restored)
+        self.notebook.activated.connect(self._on_notebook_activated)
         self.notebook.quit_requested.connect(self.app.quit)
         self.annotation_controller.eraser_mode_changed.connect(
             self.notebook.set_eraser_mode
@@ -160,6 +162,9 @@ class DesktopNotesApp(QObject):
         self.tray.notebook_requested.connect(self.show_notebook)
         self.tray.settings_requested.connect(self.show_settings)
         self.tray.quit_requested.connect(self.app.quit)
+
+        app.focusWindowChanged.connect(self._on_focus_window_changed)
+        app.applicationStateChanged.connect(self._on_application_state_changed)
 
         self.hotkeys = HotkeyManager(app)
         self._register_hotkeys()
@@ -178,7 +183,7 @@ class DesktopNotesApp(QObject):
     # ------------------------------------------------------------------ modes
     def show_notebook(self) -> None:
         if self.annotation.visible:
-            self.annotation.hide()
+            self.annotation.suspend()
         self.notebook.show_window()
 
     def show_annotation(self) -> None:
@@ -189,9 +194,30 @@ class DesktopNotesApp(QObject):
         self.notebook.minimize_window()
         self.annotation.show(freeze=True)
 
-    def _on_notebook_restored(self) -> None:
+    def _on_notebook_activated(self) -> None:
+        """Park the desktop toolbar whenever the notebook takes the foreground."""
         if self.annotation.visible:
-            self.show_notebook()
+            self.annotation.suspend()
+
+    def _on_focus_window_changed(self, window: object) -> None:
+        """Bring the parked annotation toolbar back over another application."""
+        if window is not None:
+            return
+        self._resume_parked_toolbar()
+
+    def _on_application_state_changed(self, state: object) -> None:
+        if state == Qt.ApplicationState.ApplicationActive:
+            return
+        self._resume_parked_toolbar()
+
+    def _resume_parked_toolbar(self) -> None:
+        if not self.annotation.suspended:
+            return
+        if foreground_is_external() is False:
+            # A window of ours is still in front (a native open/save dialog, for
+            # instance); the session stays parked until another app takes over.
+            return
+        self.annotation.resume()
 
     def _on_annotation_saved(self, note_id: str) -> None:
         if self.annotation.visible:
@@ -199,7 +225,9 @@ class DesktopNotesApp(QObject):
         self.notebook.show_window(select_id=note_id)
 
     def toggle_annotation(self) -> None:
-        if self.annotation.visible:
+        if self.annotation.suspended:
+            self.annotation.resume()
+        elif self.annotation.visible:
             self.annotation.hide()
         else:
             self.show_annotation()
@@ -279,6 +307,7 @@ class DesktopNotesApp(QObject):
         self.settings.apply_language()
         apply_theme(self.app, self.settings.theme())
         self._refresh_theme_icons()
+        self.annotation.toolbar.reload_order()
         if dialog.data_folder_changed:
             self._notify(
                 tr("Data folder changed. Restart Desktop Notes to use the new folder.")
@@ -538,7 +567,13 @@ def _run_self_test(controller: DesktopNotesApp, app: QApplication, paths: AppPat
         )
         hotkeys, errors = dialog._collect_hotkeys()
         dialog.deleteLater()
-        return dialog.tabs.count() == 3 and not errors and len(hotkeys) == 3
+        return (
+            dialog.tabs.count() == 4
+            and not errors
+            and len(hotkeys) == 3
+            and dialog.order_list.count() + dialog.available_list.count()
+            == len(TOOLBAR_ITEMS)
+        )
 
     check("settings dialog", settings_dialog)
 

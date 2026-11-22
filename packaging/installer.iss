@@ -9,7 +9,7 @@
 
 #define AppName "Desktop Notes"
 #ifndef AppVersion
-  #define AppVersion "2.0.15"
+  #define AppVersion "2.0.19"
 #endif
 #define AppPublisher "Desktop Notes"
 #define AppExeName "DesktopNotes.exe"

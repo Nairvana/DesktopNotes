@@ -423,6 +423,7 @@ class PageCanvas(QWidget):
                 return
             mapping = {
                 Qt.Key.Key_P: Tool.PEN,
+                Qt.Key.Key_B: Tool.PEN,
                 Qt.Key.Key_H: Tool.HIGHLIGHTER,
                 Qt.Key.Key_E: Tool.ERASER,
                 Qt.Key.Key_L: Tool.LINE,
@@ -555,7 +556,7 @@ class EditorToolbar(QFrame):
 
     def _connect_controller(self, controller: CanvasController) -> None:
         controller.tool_changed.connect(self._sync_tool)
-        controller.color_changed.connect(self.color_button.set_color)
+        controller.color_changed.connect(self._sync_color)
         controller.width_changed.connect(self._sync_width)
         controller.eraser_mode_changed.connect(self._sync_eraser_tooltip)
         controller.undo_stack.canUndoChanged.connect(self.undo_button.setEnabled)
@@ -607,11 +608,19 @@ class EditorToolbar(QFrame):
 
     # ------------------------------------------------------------------ state
     def _sync_tool(self, tool: Tool) -> None:
-        button = self._buttons.get(tool)
-        if button is not None and not button.isChecked():
-            button.setChecked(True)
+        target = self._buttons.get(tool)
+        if target is not None and not target.isChecked():
+            target.setChecked(True)
+        for _value, button in self._buttons.items():
+            if button is not target and button.isChecked():
+                button.setChecked(False)
         self._refresh_tool_icons()
         self._sync_width(self.controller.width)
+        self.update()
+
+    def _sync_color(self, color: QColor) -> None:
+        self.color_button.set_color(color)
+        self.color_button.update()
 
     def _refresh_tool_icons(self) -> None:
         accent = self.palette().color(QPalette.ColorRole.Highlight).name()

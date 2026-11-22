@@ -26,6 +26,7 @@ from desktop_notes.platform_win.click_through import set_click_through as apply_
 
 TOOL_KEYS = {
     Qt.Key.Key_P: Tool.PEN,
+    Qt.Key.Key_B: Tool.PEN,
     Qt.Key.Key_H: Tool.HIGHLIGHTER,
     Qt.Key.Key_E: Tool.ERASER,
     Qt.Key.Key_L: Tool.LINE,
@@ -42,6 +43,7 @@ class OverlayWindow(QWidget):
     activated = Signal(object)
     selection_completed = Signal(object)
     selection_cancelled = Signal()
+    click_through_toggle_requested = Signal()
 
     def __init__(self, screen: QScreen, controller: CanvasController) -> None:
         super().__init__(
@@ -503,6 +505,9 @@ class OverlayWindow(QWidget):
             if key == Qt.Key.Key_Y:
                 self.controller.redo()
                 return
+        if modifiers == Qt.KeyboardModifier.NoModifier and key == Qt.Key.Key_I:
+            self.click_through_toggle_requested.emit()
+            return
         if modifiers == Qt.KeyboardModifier.NoModifier and key in TOOL_KEYS:
             self.controller.set_tool(TOOL_KEYS[key])
             return

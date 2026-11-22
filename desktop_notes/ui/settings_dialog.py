@@ -6,9 +6,10 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, qVersion
-from PySide6.QtGui import QDesktopServices, QKeySequence
+from PySide6.QtCore import QMimeData, QSize, Qt, QUrl, Signal, qVersion
+from PySide6.QtGui import QDesktopServices, QDrag, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -19,6 +20,8 @@ from PySide6.QtWidgets import (
     QKeySequenceEdit,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QTabWidget,
@@ -37,6 +40,15 @@ from desktop_notes.services.paths import (
     migrate_data,
 )
 from desktop_notes.services.settings import DEFAULTS, AppSettings
+from desktop_notes.ui.icons import icon
+from desktop_notes.ui.theme import icon_color
+from desktop_notes.ui.toolbar_items import (
+    DEFAULT_TOOLBAR_ORDER,
+    ITEMS_BY_KEY,
+    ORDER_SETTING,
+    parse_toolbar_order,
+    serialize_toolbar_order,
+)
 from desktop_notes.version import __version__
 
 HOTKEY_FIELDS = (
@@ -46,6 +58,100 @@ HOTKEY_FIELDS = (
 )
 
 NOTICE_PATH = bundled_root() / "docs" / "THIRD_PARTY_NOTICES.md"
+TOOLBAR_ITEM_MIME = "application/x-desktop-notes-toolbar-item"
+
+
+def _toolbar_item(key: str) -> QListWidgetItem:
+    spec = ITEMS_BY_KEY[key]
+    item = QListWidgetItem(tr(spec.label))
+    item.setData(Qt.ItemDataRole.UserRole, key)
+    if spec.icon:
+        item.setIcon(icon(spec.icon, icon_color(), 16))
+    item.setToolTip(tr(spec.label))
+    return item
+
+
+class ComponentList(QListWidget):
+    """List that accepts dragged toolbar components from either area."""
+
+    dropped = Signal(str, int)
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        allow_reorder: bool = True,
+    ) -> None:
+        super().__init__(parent)
+        self.allow_reorder = allow_reorder
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setIconSize(QSize(18, 18))
+
+    def key(self, row: int) -> str:
+        item = self.item(row)
+        return str(item.data(Qt.ItemDataRole.UserRole)) if item else ""
+
+    def find_key(self, key: str) -> int:
+        for row in range(self.count()):
+            if self.key(row) == key:
+                return row
+        return -1
+
+    def startDrag(self, supported_actions: object) -> None:
+        item = self.currentItem()
+        if item is None:
+            return
+        key = str(item.data(Qt.ItemDataRole.UserRole))
+        mime = QMimeData()
+        mime.setData(TOOLBAR_ITEM_MIME, key.encode("utf-8"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        icon = item.icon()
+        if not icon.isNull():
+            drag.setPixmap(icon.pixmap(20, 20))
+        drag.exec(Qt.DropAction.MoveAction)
+
+    def dragEnterEvent(self, event: object) -> None:
+        if event.mimeData().hasFormat(TOOLBAR_ITEM_MIME):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event: object) -> None:
+        if event.mimeData().hasFormat(TOOLBAR_ITEM_MIME):
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        if not event.mimeData().hasFormat(TOOLBAR_ITEM_MIME):
+            super().dropEvent(event)
+            return
+        if event.source() is self and not self.allow_reorder:
+            event.ignore()
+            return
+        key = bytes(event.mimeData().data(TOOLBAR_ITEM_MIME)).decode("utf-8")
+        if key not in ITEMS_BY_KEY:
+            event.ignore()
+            return
+        row = self._drop_row(event)
+        event.acceptProposedAction()
+        self.dropped.emit(key, row)
+
+    def _drop_row(self, event: QDropEvent) -> int:
+        position = event.position().toPoint()
+        index = self.indexAt(position)
+        if index.isValid():
+            rect = self.visualRect(index)
+            row = index.row() + (1 if position.y() > rect.center().y() else 0)
+        else:
+            row = self.count()
+        return max(0, min(self.count(), row))
 
 
 class SettingsDialog(QDialog):
@@ -66,7 +172,7 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle(tr("Settings"))
         self.setModal(True)
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(660)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
@@ -74,6 +180,7 @@ class SettingsDialog(QDialog):
 
         self.tabs = QTabWidget(self)
         self.tabs.addTab(self._build_general_tab(), tr("General"))
+        self.tabs.addTab(self._build_toolbar_tab(), tr("Toolbar"))
         self.tabs.addTab(self._build_hotkeys_tab(), tr("Hotkeys"))
         self.tabs.addTab(self._build_about_tab(), tr("About"))
         layout.addWidget(self.tabs, 1)
@@ -148,6 +255,162 @@ class SettingsDialog(QDialog):
             form.addRow("", portable)
 
         return page
+
+    def _build_toolbar_tab(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(10)
+
+        intro = QLabel(
+            tr(
+                "Drag components between the two areas to add or remove them. "
+                "Drag within the sequence to reorder; double-click also works."
+            ),
+            page,
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
+
+        left = QVBoxLayout()
+        left.setSpacing(6)
+        left.addWidget(QLabel(tr("Available"), page))
+        self.available_list = ComponentList(page, allow_reorder=False)
+        self.available_list.setMinimumHeight(300)
+        left.addWidget(self.available_list, 1)
+        columns.addLayout(left, 1)
+
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        right.addWidget(QLabel(tr("Toolbar sequence"), page))
+        self.order_list = ComponentList(page, allow_reorder=True)
+        self.order_list.setMinimumHeight(300)
+        right.addWidget(self.order_list, 1)
+        columns.addLayout(right, 1)
+
+        layout.addLayout(columns, 1)
+
+        actions = QHBoxLayout()
+        self.order_count = QLabel("", page)
+        actions.addWidget(self.order_count)
+        actions.addStretch(1)
+        reset = QPushButton(tr("Restore defaults"), page)
+        reset.clicked.connect(self._reset_order)
+        actions.addWidget(reset)
+        layout.addLayout(actions)
+
+        hint = QLabel(
+            tr(
+                "Only affects the desktop annotation toolbar. An empty sequence "
+                "leaves just the drag handle."
+            ),
+            page,
+        )
+        hint.setStyleSheet("color: #5F6368; font-size: 11px;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        self.available_list.itemDoubleClicked.connect(self._add_to_sequence)
+        self.order_list.itemDoubleClicked.connect(self._remove_from_sequence)
+        self.available_list.dropped.connect(
+            lambda key, row: self._move_key(key, self.available_list, row)
+        )
+        self.order_list.dropped.connect(
+            lambda key, row: self._move_key(key, self.order_list, row)
+        )
+        return page
+
+    def _load_toolbar_order(self) -> None:
+        order = parse_toolbar_order(str(self.settings.get(ORDER_SETTING, "")))
+        enabled = set(order)
+        self.order_list.clear()
+        self.available_list.clear()
+        for key in order:
+            self.order_list.addItem(_toolbar_item(key))
+        for key in DEFAULT_TOOLBAR_ORDER:
+            if key not in enabled:
+                self.available_list.addItem(_toolbar_item(key))
+        self._update_order_count()
+
+    def _toolbar_order(self) -> list[str]:
+        return [self.order_list.key(row) for row in range(self.order_list.count())]
+
+    def _add_to_sequence(self, item: QListWidgetItem) -> None:
+        key = item.data(Qt.ItemDataRole.UserRole)
+        if key:
+            self._move_key(str(key), self.order_list, self.order_list.count())
+
+    def _remove_from_sequence(self, item: QListWidgetItem) -> None:
+        key = item.data(Qt.ItemDataRole.UserRole)
+        if key:
+            self._move_key(
+                str(key),
+                self.available_list,
+                self._available_row(str(key)),
+            )
+
+    def _available_row(self, key: str) -> int:
+        default_positions = {
+            value: index for index, value in enumerate(DEFAULT_TOOLBAR_ORDER)
+        }
+        position = default_positions.get(key, len(default_positions))
+        row = 0
+        for index in range(self.available_list.count()):
+            other = self.available_list.key(index)
+            if default_positions.get(other, len(default_positions)) < position:
+                row = index + 1
+        return row
+
+    def _move_key(self, key: str, target: ComponentList, row: int) -> None:
+        source = target
+        source_row = target.find_key(key)
+        if source_row < 0:
+            source = (
+                self.order_list
+                if target is self.available_list
+                else self.available_list
+            )
+            source_row = source.find_key(key)
+        if source_row < 0:
+            return
+        if source is target:
+            if not target.allow_reorder:
+                return
+            if row > source_row:
+                row -= 1
+            if row == source_row:
+                return
+            item = target.takeItem(source_row)
+            target.insertItem(row, item)
+            target.setCurrentRow(row)
+        else:
+            if target.find_key(key) >= 0:
+                return
+            row = max(0, min(target.count(), row))
+            item = source.takeItem(source_row)
+            target.insertItem(row, item)
+            target.setCurrentRow(row)
+        self._update_order_count()
+
+    def _reset_order(self) -> None:
+        self.order_list.clear()
+        self.available_list.clear()
+        for key in DEFAULT_TOOLBAR_ORDER:
+            self.order_list.addItem(_toolbar_item(key))
+        self._update_order_count()
+
+    def _update_order_count(self) -> None:
+        count = self.order_list.count()
+        self.order_count.setText(f"{count} {tr('components')}")
+
+    def _store_order(self) -> None:
+        self.settings.set(
+            ORDER_SETTING,
+            serialize_toolbar_order(self._toolbar_order()),
+        )
 
     def _build_hotkeys_tab(self) -> QWidget:
         page = QWidget(self)
@@ -227,6 +490,7 @@ class SettingsDialog(QDialog):
         hotkeys = self.settings.hotkeys()
         for name, _label in HOTKEY_FIELDS:
             self.hotkey_edits[name].setKeySequence(QKeySequence(hotkeys.get(name, "")))
+        self._load_toolbar_order()
 
     def _reset_hotkeys(self) -> None:
         for name, _label in HOTKEY_FIELDS:
@@ -292,6 +556,7 @@ class SettingsDialog(QDialog):
         self.settings.set("general/autostart", bool(autostart_ok and autostart_wanted))
         for name, value in hotkeys.items():
             self.settings.set(f"hotkeys/{name}", value)
+        self._store_order()
         self.settings.sync()
         if self._pending_data_dir is not None and not self._apply_data_folder(
             self._pending_data_dir

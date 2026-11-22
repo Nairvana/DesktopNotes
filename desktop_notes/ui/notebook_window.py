@@ -76,7 +76,7 @@ class NotebookWindow(QMainWindow):
     annotate_requested = Signal()
     settings_requested = Signal()
     message = Signal(str)
-    restored = Signal()
+    activated = Signal()
     eraser_mode_changed = Signal(str)
     quit_requested = Signal()
 
@@ -966,11 +966,15 @@ class NotebookWindow(QMainWindow):
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange:
+            if self.isActiveWindow():
+                self.activated.emit()
+            return
         if event.type() != QEvent.Type.WindowStateChange:
             return
         minimized = self.isMinimized()
         if self._was_minimized and not minimized:
-            self.restored.emit()
+            self.activated.emit()
         self._was_minimized = minimized
 
     def resizeEvent(self, event: QResizeEvent) -> None:

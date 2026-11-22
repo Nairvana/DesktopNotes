@@ -31,6 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "toolbar/y": -1,
     "toolbar/width": -1,
     "toolbar/height": -1,
+    "annotation/toolbar_order": "",
     "notebook/geometry": QByteArray(),
     "notebook/splitter": QByteArray(),
     "notebook/last_id": "",

@@ -424,14 +424,14 @@ def toolbar_qss() -> str:
     QFrame#toolPanel {{
         background-color: {c['panel']};
         border: 1px solid {c['border']};
-        border-radius: 14px;
+        border-radius: 12px;
     }}
     QFrame#toolPanel QLabel {{ color: {c['text']}; background: transparent; }}
     QToolButton {{
         background: transparent;
         border: 1px solid transparent;
-        border-radius: 8px;
-        padding: 4px;
+        border-radius: 7px;
+        padding: 2px;
         color: {c['text']};
     }}
     QToolButton:hover {{ background-color: {c['hover']}; }}
@@ -449,9 +449,9 @@ def toolbar_qss() -> str:
     }}
     QToolButton#widthButton {{
         border: 1px solid {c['border']};
-        border-radius: 8px;
-        padding: 2px 7px;
-        font-size: 11px;
+        border-radius: 6px;
+        padding: 1px 5px;
+        font-size: 10px;
         color: {c['text']};
     }}
     QToolButton#dangerButton:hover {{ background-color: rgba(242, 139, 130, 0.18); }}
@@ -459,7 +459,7 @@ def toolbar_qss() -> str:
         background-color: {c['separator']};
         max-width: 1px;
         min-width: 1px;
-        margin: 8px 3px;
+        margin: 5px 2px;
     }}
     QMenu {{
         background-color: {c['panel']};

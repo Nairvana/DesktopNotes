@@ -5,6 +5,89 @@ All notable changes to Desktop Notes are documented here. The format follows
 semantic-looking version numbers while the application is distributed as
 freeware.
 
+## [2.0.19] - 2026-11-22
+
+### Changed
+
+- Saving or cancelling a selection no longer leaves click-through disabled: the
+  region tool turns it off only while the rectangle is being dragged and puts it
+  back - without a second notification - as soon as the selection is saved,
+  cancelled or rejected as too small.
+
+### Fixed
+
+- Returning to the notebook from the taskbar (or with the notebook hotkey) no
+  longer drops out of desktop annotation. The strokes, tools, frozen state and
+  click-through stay in the session while the windows are parked, the notebook
+  comes forward cleanly, and the toolbar reappears as soon as a different
+  application - not the notebook - takes the foreground. The check uses the
+  Windows foreground process, so a native open/save dialog from the notebook no
+  longer summons the toolbar. The annotation hotkey recalls the parked toolbar
+  immediately, and hiding from the toolbar still ends the session for good.
+
+## [2.0.18] - 2026-11-22
+
+### Added
+
+- Settings gained a **Toolbar** tab for customizing the desktop annotation
+  toolbar. Components can be dragged between *Available* and *Toolbar
+  sequence* to add or remove them, dragged within the sequence to reorder, or
+  moved with a double-click. The layout is stored in settings and restored at
+  startup; **Restore defaults** returns to the shipped arrangement.
+- Removed components stay available for later use, the sequence may be left
+  empty (the drag handle remains), and the panel height follows the content.
+
+### Fixed
+
+- The annotation toolbar height always follows wrapping now. Widening the
+  toolbar after it grew on a narrow layout shrinks it back, changing the
+  component sequence refits the height immediately, and any stale oversized
+  saved height is ignored. Resizing adjusts only the width; the bottom-right
+  handle and the left/right edges drag horizontally.
+- Tool buttons now reposition themselves while the toolbar width changes
+  instead of staying pinned, even when the custom sequence is short. Rows are
+  laid out with justified spacing that follows the available width, and the
+  former forced break after the tool group is gone, so a wider toolbar can
+  merge rows and a narrower one wraps them.
+- The toolbar can now be narrowed all the way to a single vertical column.
+  The minimum width dropped from 240 to 56 pixels (enough for the widest
+  control), the height limit was raised so long columns are not clipped, and
+  separators that fall at row edges are hidden instead of leaving stray lines.
+- Width dragging now keeps the normal mouse capture for the whole gesture and
+  cancels it when the toolbar hides or loses focus. Previously the press was
+  swallowed by the event filter, so a drag released over a button could leave
+  the resize mode stuck: hovering still worked but clicks (tool switching,
+  popups, the handle) stopped responding. The window also no longer resizes
+  itself from inside `resizeEvent`, so Windows' few-pixel rounding cannot flood
+  the log or stall a drag. The resize handle sits in the bottom-right corner
+  outside the flowing content, so it never covers the last button.
+- If the active tool was removed from the custom sequence (for example after
+  pressing its shortcut), its button now appears at the end of the toolbar with
+  a "not in toolbar" tooltip, so the selected tool is never invisible.
+
+## [2.0.17] - 2026-11-06
+
+### Added
+
+- `B` selects the pen and `E` selects the eraser while annotating; `P` remains
+  an alias for the pen. `B` also works in the notebook editor.
+- `I` toggles click-through on and off from the annotation layer or toolbar.
+- Quick help and the user guide list the new keys.
+
+## [2.0.16] - 2026-11-06
+
+### Changed
+
+- The annotation toolbar is now compact: smaller buttons, tighter spacing and a
+  deliberate two-row layout (drawing tools on top; color, width and actions
+  below). The default footprint drops from roughly 780x90 to 440x71, and an
+  oversized saved width is restored to the compact default.
+- Tool and color state now re-syncs from the controller whenever the toolbar is
+  shown. All tool buttons refresh their checked state, and the whole panel is
+  repainted after a tool or color change, so the active marker no longer gets
+  stuck on an old selection.
+- The eraser shows an accent dot when whole-stroke mode is active.
+
 ## [2.0.15] - 2026-11-06
 
 ### Changed

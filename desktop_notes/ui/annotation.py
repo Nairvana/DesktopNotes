@@ -46,8 +46,10 @@ class AnnotationSession(QObject):
         self.store = store
         self.overlays: dict[str, OverlayWindow] = {}
         self._visible = False
+        self._suspended = False
         self._frozen = False
         self._click_through = False
+        self._click_through_paused = False
         self._selecting = False
         self._capturing = False
         self._capture_token = 0
@@ -57,6 +59,7 @@ class AnnotationSession(QObject):
 
         self.toolbar = ToolbarWindow(controller, settings)
         self.toolbar.hide_requested.connect(self._on_hide_requested)
+        self.toolbar.click_through_toggle_requested.connect(self.toggle_click_through)
         self.toolbar.panel.selection_requested.connect(self.begin_selection)
         self.toolbar.panel.save_to_notebook_requested.connect(self.save_to_notebook)
         self.toolbar.panel.freeze_toggled.connect(self.set_frozen)
@@ -96,16 +99,19 @@ class AnnotationSession(QObject):
                     lambda rect, source=overlay: self._finish_selection(source.screen, rect)
                 )
                 overlay.selection_cancelled.connect(self.cancel_selection)
+                overlay.click_through_toggle_requested.connect(
+                    self.toggle_click_through
+                )
                 self.overlays[key] = overlay
             else:
                 overlay.update_screen(screen)
             overlay.set_toolbar(self.toolbar)
         if self._visible and self._frozen:
-            if not self._capturing:
+            if not self._capturing and not self._suspended:
                 self._frozen = False
                 self._start_freeze(reveal=True)
             return
-        if self._visible:
+        if self._visible and not self._suspended:
             for overlay in self.overlays.values():
                 overlay.show()
                 overlay.raise_()
@@ -139,6 +145,11 @@ class AnnotationSession(QObject):
         return self._visible
 
     @property
+    def suspended(self) -> bool:
+        """The session is alive but its windows are parked behind another app."""
+        return self._suspended
+
+    @property
     def frozen(self) -> bool:
         return self._frozen
 
@@ -147,6 +158,11 @@ class AnnotationSession(QObject):
         return self._click_through
 
     def show(self, freeze: bool = False) -> None:
+        if self._suspended:
+            self.resume()
+            if freeze and not self._frozen:
+                self.set_frozen(True)
+            return
         if self._visible:
             if freeze and not self._frozen:
                 self.set_frozen(True)
@@ -158,6 +174,8 @@ class AnnotationSession(QObject):
             self._reveal()
 
     def hide(self) -> None:
+        self._suspended = False
+        self._click_through_paused = False
         if self._selecting:
             self._exit_selection(show_toolbar=False)
         self._cancel_capture()
@@ -169,14 +187,35 @@ class AnnotationSession(QObject):
         if was_visible:
             self.visibility_changed.emit(False)
 
+    def suspend(self) -> None:
+        """Hide the desktop windows but keep strokes, tools and modes for a resume."""
+        if not self._visible or self._suspended:
+            return
+        if self._selecting:
+            self._exit_selection(show_toolbar=False)
+        self._cancel_capture()
+        self.controller.finish_current()
+        self._hide_ui()
+        self._suspended = True
+
+    def resume(self) -> None:
+        if not self._suspended:
+            return
+        self._suspended = False
+        self._reveal()
+
     def toggle(self) -> None:
-        if self._visible:
+        if self._suspended:
+            self.resume()
+        elif self._visible:
             self.hide()
         else:
             self.show()
 
     def toggle_freeze(self) -> None:
-        if not self._visible:
+        if self._suspended:
+            self.resume()
+        elif not self._visible:
             self.show(freeze=True)
         else:
             self.set_frozen(not self._frozen)
@@ -184,6 +223,7 @@ class AnnotationSession(QObject):
     def _reset_modes(self) -> None:
         self._frozen = False
         self._selecting = False
+        self._click_through_paused = False
         self.toolbar.panel.set_frozen(False)
         self._click_through = False
         self.toolbar.panel.set_click_through(False)
@@ -194,6 +234,7 @@ class AnnotationSession(QObject):
 
     def _reveal(self) -> None:
         was_visible = self._visible
+        self._suspended = False
         self._clear_capture_masks()
         for overlay in self.overlays.values():
             if not overlay.isVisible():
@@ -218,9 +259,12 @@ class AnnotationSession(QObject):
             self.hide()
 
     def begin_selection(self) -> None:
-        if not self._visible or self._capturing or self._selecting:
+        if not self._visible or self._suspended or self._capturing or self._selecting:
             return
         if self._click_through:
+            # The overlays need the mouse while the region is dragged; the
+            # saved flag puts click-through back when the selection ends.
+            self._click_through_paused = True
             self.set_click_through(False)
         self.controller.finish_current()
         self._selecting = True
@@ -242,8 +286,10 @@ class AnnotationSession(QObject):
         self._selecting = False
         for overlay in self.overlays.values():
             overlay.set_selection_mode(False)
-        if show_toolbar and self._visible and not self._capturing:
+        can_show = self._visible and not self._suspended and not self._capturing
+        if show_toolbar and can_show:
             self.toolbar.show_toolbar()
+        self._resume_click_through()
 
     def _selection_overlay(self) -> OverlayWindow | None:
         screen = self._export_screen()
@@ -313,17 +359,27 @@ class AnnotationSession(QObject):
                 self._reveal()
 
     # ------------------------------------------------------------------ click-through
-    def set_click_through(self, enabled: bool) -> None:
+    def set_click_through(self, enabled: bool, *, notify: bool = True) -> None:
         self._click_through = enabled
         self.toolbar.panel.set_click_through(enabled)
         self._apply_click_through()
+        if not notify:
+            return
         self.message.emit(
             tr("Click-through is on. Use the toolbar or hotkey to turn it off.")
             if enabled
             else tr("Click-through disabled")
         )
 
+    def _resume_click_through(self) -> None:
+        """Put click-through back after a selection temporarily needed the mouse."""
+        if not self._click_through_paused:
+            return
+        self._click_through_paused = False
+        self.set_click_through(True, notify=False)
+
     def toggle_click_through(self) -> None:
+        self._click_through_paused = False
         if not self._visible:
             self.show()
         self.set_click_through(not self._click_through)

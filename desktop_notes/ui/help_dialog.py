@@ -68,7 +68,7 @@ class HelpDialog(QDialog):
                 (
                     tr("Tools"),
                     [
-                        ("P", tr("Pen")),
+                        ("P / B", tr("Pen")),
                         ("H", tr("Highlighter")),
                         ("E", tr("Eraser")),
                         ("L", tr("Line")),
@@ -84,6 +84,7 @@ class HelpDialog(QDialog):
                     [
                         ("Ctrl+Z", tr("Undo")),
                         ("Ctrl+Y / Ctrl+Shift+Z", tr("Redo")),
+                        ("I", tr("Toggle click-through")),
                         ("Esc", tr("Hide the annotation layer")),
                     ],
                 ),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QLayout, QLayoutItem, QWidget
 
@@ -12,11 +14,13 @@ class FlowLayout(QLayout):
         parent: QWidget | None = None,
         hspacing: int = 2,
         vspacing: int = 2,
+        justify: bool = False,
     ) -> None:
         super().__init__(parent)
         self._items: list[QLayoutItem] = []
         self._hspacing = hspacing
         self._vspacing = vspacing
+        self._justify = justify
         self.setContentsMargins(0, 0, 0, 0)
 
     # ------------------------------------------------------------------ items
@@ -92,9 +96,7 @@ class FlowLayout(QLayout):
             widget = item.widget()
             if widget is not None and widget.isHidden():
                 continue
-            entries.append(
-                (item, item.sizeHint(), self._is_separator(widget))
-            )
+            entries.append((item, item.sizeHint(), self._is_separator(widget)))
         if not entries:
             return margins.top() + margins.bottom()
 
@@ -123,27 +125,57 @@ class FlowLayout(QLayout):
         if test_only:
             return content_height + margins.top() + margins.bottom()
 
+        kept = {id(entry[0]) for row in rows for entry in row}
+        for item, _hint, separator in entries:
+            if not separator:
+                continue
+            widget = item.widget()
+            if widget is not None:
+                widget.setVisible(id(item) in kept)
+
         y = area.y()
         if area.height() > content_height:
             y += (area.height() - content_height) // 2
         for row in rows:
             row_height = max(hint.height() for _item, hint, _sep in row)
+            gaps = self._row_gaps(row, area.width())
             x = area.x()
-            for item, hint, _separator in row:
+            for index, (item, hint, _separator) in enumerate(row):
                 item.setGeometry(
                     QRect(
                         QPoint(x, y + (row_height - hint.height()) // 2),
                         hint,
                     )
                 )
-                x += hint.width() + self._hspacing
+                x += hint.width()
+                if index + 1 < len(row):
+                    x += next(gaps)
             y += row_height + self._vspacing
         return content_height + margins.top() + margins.bottom()
+
+    def _row_gaps(
+        self,
+        row: list[tuple[QLayoutItem, QSize, bool]],
+        area_width: int,
+    ) -> Iterator[int]:
+        count = len(row) - 1
+        if count <= 0:
+            return iter(())
+        natural = sum(hint.width() for _item, hint, _sep in row) + self._hspacing * count
+        if not self._justify or natural >= area_width:
+            return iter((self._hspacing,) * count)
+        slack = area_width - natural
+        base, remainder = divmod(slack, count)
+        gap = self._hspacing + base
+        return iter(
+            gap + 1 if index < remainder else gap for index in range(count)
+        )
 
     @staticmethod
     def _is_separator(widget: QWidget | None) -> bool:
         return widget is not None and bool(widget.property("flowSeparator"))
 
+    
     @staticmethod
     def _trim_separators(
         row: list[tuple[QLayoutItem, QSize, bool]],

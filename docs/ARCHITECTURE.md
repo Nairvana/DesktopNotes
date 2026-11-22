@@ -31,7 +31,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| `app.py` | 入口、参数解析、QApplication 配置、单实例、模式切换、热键/托盘/设置接线、退出清理、`--self-test` |
+| `app.py` | 入口、参数解析、QApplication 配置、单实例、模式切换、热键/托盘/设置接线、退出清理、`--self-test`；笔记本前台时挂起桌面标注，焦点离开本应用（`focusWindowChanged`/`applicationStateChanged`）后恢复工具栏 |
 | `core/model.py` | `Document`、`Stroke`、`TextItem`、边界、文本内容、页面尺寸；序列化字典 |
 | `core/controller.py` | `CanvasController`：当前工具/颜色/笔粗、预览笔迹、提交、撤销重做、清屏、信号 |
 | `core/renderer.py` | `RasterRenderer`：按屏幕/画布尺寸与 DPR 建立 ARGB32_Premultiplied 缓存，支持增量线段绘制与整层重建；可选 `ink_mapper` 做仅显示用的配色适配 |
@@ -49,16 +49,18 @@
 | `platform_win/single_instance.py` | `QLocalServer/QLocalSocket` 单实例与命令转发 |
 | `platform_win/autostart.py` | HKCU `Run` 键开机自启 |
 | `platform_win/click_through.py` | `WS_EX_TRANSPARENT` 点击穿透 |
+| `platform_win/foreground.py` | `GetForegroundWindow` + 进程号比对，判断前台是否属于其它应用（用于决定挂起的标注工具栏是否恢复） |
 | `platform_win/screenshot.py` | `QScreen.grabWindow(0)` 抓屏；抓屏前调用 `DwmFlush` 等待合成器提交最新画面 |
-| `ui/annotation.py` | 标注会话：每屏 Overlay、冻结流程、选区抓屏（原地隐藏绘制 → 抓屏 → 恢复 UI → 导出）、复制、保存到笔记本、模式状态 |
+| `ui/annotation.py` | 标注会话：每屏 Overlay、冻结流程、选区抓屏（原地隐藏绘制 → 抓屏 → 恢复 UI → 导出）、复制、保存到笔记本、模式状态；`suspend()`/`resume()` 在笔记本到前台时收起窗口但保留笔迹与工具状态，选区期间临时关闭点击穿透并在结束后恢复 |
 | `ui/overlay.py` | 透明覆盖窗口：文档坐标映射、绘制、鼠标/键盘、激光点、橡皮擦光标；选区拖动只重绘变化区域，抓屏期间仅选区矩形内留空，屏幕其余部分保持原样 |
-| `ui/toolbar_window.py` | 置顶工具栏窗口（拖动、边缘/手柄缩放、尺寸限制与记忆） |
-| `ui/tool_panel.py` | 工具栏全部按钮与弹出面板（颜色、笔粗、选区）；流式按钮排布与右下角缩放手柄 |
-| `ui/flow_layout.py` | 按可用宽度换行的 `FlowLayout`；行首/行尾自动隐藏分隔线，宽度变化时驱动高度 |
-| `ui/notebook_window.py` | 笔记本主窗口、库列表、自动保存、菜单、快捷键、右键复制、导出 |
+| `ui/toolbar_window.py` | 置顶工具栏窗口（拖动、左右边缘/手柄调整宽度，最小宽度 56 可缩成单列竖排；调整时保留正常鼠标捕获，隐藏/失焦时取消，避免残留调整状态导致按钮失效；高度始终随换行贴合，最大高度受屏幕约束，丢弃异常的旧高度） |
+| `ui/toolbar_items.py` | 标注工具栏组件注册表（键、图标、分组、默认顺序）与 JSON 序列化；`None`/空串回退默认，显式 `[]` 表示空序列 |
+| `ui/tool_panel.py` | 工具栏全部按钮与弹出面板（颜色、笔粗、选区）；按可配置顺序重建布局（隐藏被移除组件、分组分隔线；当前工具不在序列中时在末尾显示该按钮作为选中提示）；显示时从控制器强制同步选中态，工具/颜色变化整面板重绘，整笔橡皮擦带圆点标记 |
+| `ui/flow_layout.py` | 按可用宽度换行的 `FlowLayout`；支持行内按剩余宽度均匀分布间距（`justify`），行首/行尾自动隐藏分隔线，宽度变化时驱动高度与按钮位置 |
+| `ui/notebook_window.py` | 笔记本主窗口、库列表、自动保存、菜单、快捷键、右键复制、导出；获得激活或从任务栏还原时发出 `activated`，供 `app.py` 挂起桌面标注 |
 | `ui/note_delegate.py` | OneNote 风格页面行绘制：标题、修改时间、缩略图、悬停与紫色选中条；深色主题下缩略图自动压暗 |
 | `ui/page_canvas.py` | 笔记画布（浅色/深色纸面、点阵、缩放、平移滚轮）与编辑器工具栏；深色模式通过显示映射提亮墨迹，带截图底图的笔记保持原始配色 |
-| `ui/settings_dialog.py` | 常规/快捷键/关于三个页签、自启、数据目录选择与迁移、许可入口 |
+| `ui/settings_dialog.py` | 常规/工具栏/快捷键/关于四个页签、自启、数据目录选择与迁移、许可入口；工具栏页以自定义 MIME 拖放维护待选与序列两份列表，接受时写回 `annotation/toolbar_order` |
 | `ui/help_dialog.py` | 快捷使用帮助：当前全局热键、标注工具键、鼠标/滚轮操作与笔记本快捷键 |
 | `ui/theme.py` | OneNote 风格的紫色强调色与暖灰中性色；浅色/深色 QSS、调色板与图标刷新 |
 | `ui/tray.py` | 托盘图标与菜单 |
