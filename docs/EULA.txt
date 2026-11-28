@@ -1,7 +1,7 @@
 ﻿DESKTOP NOTES — END USER LICENSE AGREEMENT
 桌面笔记 — 最终用户许可协议
 
-Version 2.0.19
+Version 2.0.20
 
 1. GRANT OF LICENSE
 Desktop Notes is free of charge. You may install and use the software for

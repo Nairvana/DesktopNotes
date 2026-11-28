@@ -33,8 +33,9 @@ from PySide6.QtWidgets import (
 from desktop_notes.app import DesktopNotesApp
 from desktop_notes.core.controller import CanvasController
 from desktop_notes.core.model import Document, Stroke
+from desktop_notes.core.note import Note
 from desktop_notes.core.tools import Tool
-from desktop_notes.services.notebook_store import NotebookStore
+from desktop_notes.services.notebook_store import NotebookStore, note_thumbnail
 from desktop_notes.ui import pickers
 from desktop_notes.ui.annotation import AnnotationSession
 from desktop_notes.ui.help_dialog import HelpDialog
@@ -42,7 +43,7 @@ from desktop_notes.ui.icons import ICON_DIR, app_icon, icon, pixmap
 from desktop_notes.ui.note_delegate import ROW_HEIGHT, NoteItemDelegate
 from desktop_notes.ui.notebook_window import NotebookWindow
 from desktop_notes.ui.overlay import OverlayWindow
-from desktop_notes.ui.page_canvas import EditorToolbar, PageCanvas
+from desktop_notes.ui.page_canvas import MAX_ZOOM, EditorToolbar, PageCanvas
 from desktop_notes.ui.pickers import ColorPopup, LiveColorDialog, WidthPopup
 from desktop_notes.ui.settings_dialog import SettingsDialog
 from desktop_notes.ui.theme import apply_theme
@@ -605,11 +606,74 @@ def test_page_canvas_zoom_and_render(qapp, settings):
     assert canvas.set_zoom(99.0) <= 1.5
     assert canvas.set_zoom(0.01) >= 0.2
     fitted = canvas.zoom_to_fit(QSize(900, 700))
-    assert 0.2 <= fitted <= 1.5
+    assert 0.2 <= fitted <= MAX_ZOOM
     canvas.set_dot_grid(False)
     canvas.set_dot_grid(True)
     draw(controller)
     canvas.deleteLater()
+
+
+def test_small_note_fits_beyond_manual_zoom(qapp, settings):
+    controller = CanvasController(Document(400, 300))
+    canvas = PageCanvas(controller)
+    viewport = QSize(900, 700)
+    fitted = canvas.zoom_to_fit(viewport)
+    assert fitted > MAX_ZOOM
+    assert canvas.zoom == fitted
+    # The limiting pair of edges lands on the viewport border.
+    assert abs(canvas.width() - viewport.width()) <= 1
+    assert canvas.height() < viewport.height()
+    # Manual zooming keeps its own, lower ceiling.
+    assert canvas.set_zoom(canvas.zoom * 2) <= MAX_ZOOM
+    assert canvas.zoom_to_fit(viewport) == fitted
+    canvas.deleteLater()
+
+
+def test_zoom_to_fit_touches_an_edge_pair(qapp, settings):
+    viewport = QSize(1000, 640)
+    for page in ((1920, 1080), (1080, 1920), (400, 300), (200, 900)):
+        controller = CanvasController(Document(page[0], page[1]))
+        canvas = PageCanvas(controller)
+        canvas.zoom_to_fit(viewport)
+        wide = abs(canvas.width() - viewport.width()) <= 1
+        tall = abs(canvas.height() - viewport.height()) <= 1
+        assert wide != tall
+        canvas.deleteLater()
+
+
+def test_notebook_small_note_fills_the_window(qapp, paths, settings):
+    store = NotebookStore(paths)
+    store.ensure_welcome()
+    note = Note.new("small selection", 400.0, 300.0)
+    store.save(note, note_thumbnail(note))
+    window = NotebookWindow(store, settings, paths)
+    window.show_window()
+    window.resize(1200, 900)
+    window.reload_library()
+    qapp.processEvents()
+
+    window.open_note(note.id)
+    qapp.processEvents()
+    window._fit_timer.stop()
+    window._fit_page()
+    viewport = window.scroll.viewport().size()
+    assert window.canvas.zoom > MAX_ZOOM
+    assert (
+        window.canvas.width() >= viewport.width() - 2
+        or window.canvas.height() >= viewport.height() - 2
+    )
+    assert window.editor_toolbar.zoom_label.text() == (
+        f"{round(window.canvas.zoom * 100)}%"
+    )
+
+    # Enlarging the window keeps following it while fit mode is on.
+    larger = window.canvas.zoom
+    window.resize(1400, 940)
+    qapp.processEvents()
+    window._fit_page()
+    assert window.canvas.zoom >= larger
+    window.shutdown()
+    window.deleteLater()
 
 
 def test_notebook_window_library_and_autosave(qapp, paths, settings):

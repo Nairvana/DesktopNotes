@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
@@ -41,7 +43,7 @@ from desktop_notes.ui.tool_panel import (
     eraser_tooltip,
 )
 
-PAGE_MARGIN = 36
+PAGE_MARGIN = 12
 MIN_ZOOM = 0.2
 MAX_ZOOM = 1.5
 GRID_STEP = 24.0
@@ -141,8 +143,8 @@ class PageCanvas(QWidget):
     def zoom(self) -> float:
         return self._zoom
 
-    def set_zoom(self, zoom: float) -> float:
-        value = max(MIN_ZOOM, min(MAX_ZOOM, float(zoom)))
+    def set_zoom(self, zoom: float, maximum: float = MAX_ZOOM) -> float:
+        value = max(MIN_ZOOM, min(maximum, float(zoom)))
         if abs(value - self._zoom) < 1e-4:
             return self._zoom
         self._zoom = value
@@ -153,15 +155,20 @@ class PageCanvas(QWidget):
         return self._zoom
 
     def zoom_to_fit(self, viewport: QSize) -> float:
+        """Scale the page until one pair of edges reaches the viewport border.
+
+        The fit has no percentage ceiling: the limiting axis is exactly the
+        viewport, so the rendered size stays bounded by the window.
+        """
         if viewport.width() <= 0 or viewport.height() <= 0:
             return self._zoom
-        available_w = max(50, viewport.width() - PAGE_MARGIN * 2 - 24)
-        available_h = max(50, viewport.height() - PAGE_MARGIN * 2 - 24)
+        available_w = max(50, viewport.width() - PAGE_MARGIN * 2)
+        available_h = max(50, viewport.height() - PAGE_MARGIN * 2)
         zoom = min(
             available_w / self._page_size.width(),
             available_h / self._page_size.height(),
         )
-        return self.set_zoom(zoom)
+        return self.set_zoom(zoom, math.inf)
 
     def set_dot_grid(self, enabled: bool) -> None:
         self._dot_grid = enabled

@@ -5,6 +5,22 @@ All notable changes to Desktop Notes are documented here. The format follows
 semantic-looking version numbers while the application is distributed as
 freeware.
 
+## [2.0.20] - 2026-11-28
+
+### Changed
+
+- The application icon is purple now: a violet gradient tile with the note
+  sheet, a lilac pen stroke and a fuchsia dot, replacing the blue tile with the
+  red stroke. The window, tray, taskbar, Start Menu shortcut, `app.ico` version
+  resource and installer all pick it up from the same regenerated assets.
+- Opening a note or resizing the window fits the page to the editing area
+  without the old 150% ceiling: auto-fit now scales until one pair of page
+  edges reaches the viewport border, so a small screen-selection note fills the
+  window instead of floating in empty space. The gutter around the page was
+  tightened from 36 px to 12 px so that contact reads as flush while the page
+  shadow stays. Manual zooming (`Ctrl` + wheel, toolbar buttons, `+` / `-`)
+  keeps its 20%-150% range, and *Fit page* returns to following the window.
+
 ## [2.0.19] - 2026-11-22
 
 ### Changed
