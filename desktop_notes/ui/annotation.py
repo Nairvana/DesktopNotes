@@ -17,6 +17,7 @@ from desktop_notes.platform_win.screenshot import capture_screen
 from desktop_notes.services.exporter import compose, render_annotations
 from desktop_notes.services.notebook_store import NotebookStore, note_thumbnail
 from desktop_notes.services.settings import AppSettings
+from desktop_notes.ui.hint import HintPill
 from desktop_notes.ui.overlay import OverlayWindow
 from desktop_notes.ui.pickers import TextDialog
 from desktop_notes.ui.toolbar_window import ToolbarWindow
@@ -57,6 +58,7 @@ class AnnotationSession(QObject):
         self._restore_after_capture = False
         self._active_screen: QScreen | None = None
 
+        self._hint: HintPill | None = None
         self.toolbar = ToolbarWindow(controller, settings)
         self.toolbar.hide_requested.connect(self._on_hide_requested)
         self.toolbar.click_through_toggle_requested.connect(self.toggle_click_through)
@@ -79,6 +81,22 @@ class AnnotationSession(QObject):
             app.screenAdded.connect(lambda _screen: self.refresh_screens())
             app.screenRemoved.connect(lambda _screen: self.refresh_screens())
             app.primaryScreenChanged.connect(lambda _screen: self.refresh_screens())
+
+    # ------------------------------------------------------------------ feedback
+    def _say(self, text: str) -> None:
+        """Keep routine feedback on screen instead of in a tray notification."""
+        if self._visible and not self._suspended:
+            hint = self._hint
+            if hint is None:
+                hint = self._hint = HintPill()
+            hint.flash(text, self.toolbar)
+            return
+        if text:
+            self.message.emit(text)
+
+    def _dismiss_hint(self) -> None:
+        if self._hint is not None:
+            self._hint.dismiss()
 
     # ------------------------------------------------------------------ screens
     def refresh_screens(self) -> None:
@@ -247,6 +265,7 @@ class AnnotationSession(QObject):
             self.visibility_changed.emit(True)
 
     def _hide_ui(self) -> None:
+        self._dismiss_hint()
         for overlay in self.overlays.values():
             overlay.hide()
         self.toolbar.hide_toolbar()
@@ -274,13 +293,13 @@ class AnnotationSession(QObject):
         active = self._selection_overlay()
         if active is not None:
             active.grabKeyboard()
-        self.message.emit(tr("Drag to select an area - right-click or Esc to cancel"))
+        self._say(tr("Drag to select an area - right-click or Esc to cancel"))
 
     def cancel_selection(self) -> None:
         if not self._selecting:
             return
         self._exit_selection(show_toolbar=True)
-        self.message.emit(tr("Selection cancelled"))
+        self._say(tr("Selection cancelled"))
 
     def _exit_selection(self, *, show_toolbar: bool) -> None:
         self._selecting = False
@@ -344,13 +363,13 @@ class AnnotationSession(QObject):
             if captured:
                 self._frozen = True
                 self.toolbar.panel.set_frozen(True)
-                self.message.emit(
+                self._say(
                     tr("Frozen screen - draw, copy or save to the notebook, then press Esc")
                 )
             else:
                 self._frozen = False
                 self.toolbar.panel.set_frozen(False)
-                self.message.emit(tr("Screen capture failed"))
+                self._say(tr("Screen capture failed"))
         finally:
             self._capturing = False
             restore = self._restore_after_capture
@@ -365,7 +384,7 @@ class AnnotationSession(QObject):
         self._apply_click_through()
         if not notify:
             return
-        self.message.emit(
+        self._say(
             tr("Click-through is on. Use the toolbar or hotkey to turn it off.")
             if enabled
             else tr("Click-through disabled")
@@ -432,7 +451,7 @@ class AnnotationSession(QObject):
     # ------------------------------------------------------------------ save & copy
     def save_to_notebook(self) -> None:
         if self.store is None:
-            self.message.emit(tr("Notebook unavailable"))
+            self._say(tr("Notebook unavailable"))
             return
         if self._frozen:
             self._export_frozen("note")
@@ -445,14 +464,14 @@ class AnnotationSession(QObject):
         area = QRectF(rect).intersected(QRectF(screen.geometry()))
         if area.width() < 4 or area.height() < 4:
             self._exit_selection(show_toolbar=True)
-            self.message.emit(tr("Selection is too small"))
+            self._say(tr("Selection is too small"))
             return
         if self._frozen:
             overlay = self.overlay_for_screen(screen)
             background = overlay.frozen_background if overlay is not None else None
             self._exit_selection(show_toolbar=True)
             if background is None:
-                self.message.emit(tr("Screen capture failed"))
+                self._say(tr("Screen capture failed"))
                 return
             self._perform_region_export(screen, background, area)
             return
@@ -513,7 +532,7 @@ class AnnotationSession(QObject):
             return
         screen = screen or self._export_screen()
         if screen is None:
-            self.message.emit(tr("No screen available"))
+            self._say(tr("No screen available"))
             return
         self._capturing = True
         self._restore_after_capture = self._visible
@@ -534,7 +553,7 @@ class AnnotationSession(QObject):
             action, screen, rect = pending
             pixmap = capture_screen(screen)
             if pixmap.isNull():
-                self.message.emit(tr("Screen capture failed"))
+                self._say(tr("Screen capture failed"))
                 return
             if action == "region" and self._restore_after_capture:
                 self._restore_after_capture = False
@@ -552,7 +571,7 @@ class AnnotationSession(QObject):
         overlay = self.overlay_for_screen(screen) if screen is not None else None
         background = overlay.frozen_background if overlay is not None else None
         if screen is None or background is None:
-            self.message.emit(tr("Screen capture failed"))
+            self._say(tr("Screen capture failed"))
             return
         self._perform_export(action, screen, background, rect)
 
@@ -579,11 +598,11 @@ class AnnotationSession(QObject):
                     clipboard.setPixmap(QPixmap.fromImage(image))
                 self.new_document()
                 self._restore_after_capture = False
-                self.message.emit(tr("Saved to notebook and copied to clipboard"))
+                self._say(tr("Saved to notebook and copied to clipboard"))
                 self.note_saved.emit(note.id)
         except Exception:
             logger.exception("Annotation export failed")
-            self.message.emit(tr("Export failed"))
+            self._say(tr("Export failed"))
 
     def _perform_region_export(
         self,
@@ -605,15 +624,15 @@ class AnnotationSession(QObject):
             note = None
             if self.store is not None:
                 note = self._note_from_region(screen, background, area)
-                self.message.emit(
+                self._say(
                     tr("Saved selection to notebook and copied to clipboard")
                 )
             else:
-                self.message.emit(tr("Copied selection to clipboard"))
+                self._say(tr("Copied selection to clipboard"))
             return note
         except Exception:
             logger.exception("Annotation region export failed")
-            self.message.emit(tr("Export failed"))
+            self._say(tr("Export failed"))
             return None
 
     def _crop_background(

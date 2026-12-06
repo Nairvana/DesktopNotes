@@ -907,6 +907,30 @@ def test_annotation_session_overlay_and_undo(qapp, settings):
     session.toolbar.deleteLater()
 
 
+def test_annotation_feedback_uses_on_screen_hint(qapp, settings):
+    controller = CanvasController(Document(800, 600))
+    session = AnnotationSession(controller, settings)
+    emitted: list[str] = []
+    session.message.connect(emitted.append)
+    session.show()
+    qapp.processEvents()
+
+    session._say("Saved to notebook and copied to clipboard")
+    qapp.processEvents()
+    assert emitted == []
+    assert session._hint is not None and session._hint.isVisible()
+    assert session._hint.text == "Saved to notebook and copied to clipboard"
+    assert session._hint.label.text()
+
+    session.hide()
+    qapp.processEvents()
+    assert not session._hint.isVisible()
+    session._say("Notebook unavailable")
+    assert emitted == ["Notebook unavailable"]
+    session._hint.deleteLater()
+    session.toolbar.deleteLater()
+
+
 def test_annotation_suspend_keeps_session_for_resume(qapp, settings):
     controller = CanvasController(Document(800, 600))
     session = AnnotationSession(controller, settings)
@@ -1394,6 +1418,139 @@ def test_notebook_context_menu_copies_note(qapp, paths, settings, monkeypatch):
     window.deleteLater()
 
 
+def test_note_group_roundtrip_and_manifest_update(qapp, paths):
+    store = NotebookStore(paths)
+    note = store.create("Grouped")
+    assert store.load(note.id).group == ""
+    store.assign_group([note.id], "Physics")
+    loaded = store.load(note.id)
+    assert loaded.group == "Physics"
+    assert loaded.title == "Grouped"
+    before = loaded.modified
+    store.assign_group([note.id], "Math")
+    again = store.load(note.id)
+    assert again.group == "Math"
+    # Regrouping must not reorder the library by modifying the timestamp.
+    assert again.modified == before
+
+
+def test_multi_selection_keeps_the_open_page(qapp, paths, settings):
+    store = NotebookStore(paths)
+    store.create("Alpha")
+    second = store.create("Beta")
+    store.create("Gamma")
+    window = NotebookWindow(store, settings, paths)
+    window.show()
+    window.reload_library()
+    qapp.processEvents()
+    window.open_note(second.id)
+    qapp.processEvents()
+
+    window.note_list.selectAll()
+    qapp.processEvents()
+
+    assert len(window.selected_ids()) == 3
+    assert window._note is not None and window._note.id == second.id
+    assert window.status_label.text().startswith("Selected 3")
+    window.shutdown()
+    window.deleteLater()
+
+
+def test_multi_select_delete_moves_every_selected_note_to_trash(
+    qapp, paths, settings, monkeypatch
+):
+    store = NotebookStore(paths)
+    for name in ("Alpha", "Beta", "Gamma"):
+        store.create(name)
+    window = NotebookWindow(store, settings, paths)
+    window.show()
+    window.reload_library()
+    qapp.processEvents()
+    monkeypatch.setattr(
+        "desktop_notes.ui.notebook_window.ask_confirmation", lambda *a, **k: True
+    )
+    for row in range(2):
+        window.note_list.item(row).setSelected(True)
+    window.delete_selected()
+    qapp.processEvents()
+
+    assert len(store.list_notes()) == 1
+    assert len(list(paths.trash.glob("*.dnb"))) == 2
+    assert window.status_label.text().startswith("Deleted 2")
+    window.shutdown()
+    window.deleteLater()
+
+
+def test_append_selected_notes_to_group(qapp, paths, settings):
+    store = NotebookStore(paths)
+    store.create("Alpha")
+    store.create("Beta")
+    window = NotebookWindow(store, settings, paths)
+    window.show()
+    window.reload_library()
+    qapp.processEvents()
+
+    for row in range(2):
+        window.note_list.item(row).setSelected(True)
+    window._assign_to_group("Algorithms")
+    qapp.processEvents()
+
+    grouped = [summary for summary in store.list_notes() if summary.group == "Algorithms"]
+    assert len(grouped) == 2
+    assert "Algorithms" in window.section_names()
+    assert window.note_list.count() == 0
+
+    window._switch_group("Algorithms")
+    qapp.processEvents()
+    assert window.note_list.count() == 2
+    assert window.current_section() == "Algorithms"
+    window.shutdown()
+    window.deleteLater()
+
+
+def test_new_group_prompt_creates_and_switches(qapp, paths, settings, monkeypatch):
+    store = NotebookStore(paths)
+    store.ensure_welcome()
+    window = NotebookWindow(store, settings, paths)
+    window.show()
+    window.reload_library()
+    qapp.processEvents()
+    monkeypatch.setattr(
+        "desktop_notes.ui.notebook_window.ask_text", lambda *a, **k: "Ideas"
+    )
+    window._new_group()
+    qapp.processEvents()
+
+    assert window._group == "Ideas"
+    assert window.current_section() == "Ideas"
+    assert window.note_list.count() == 0
+
+    window._switch_group("")
+    qapp.processEvents()
+    assert window.note_list.count() == 1
+    window.shutdown()
+    window.deleteLater()
+
+
+def test_confirm_dialog_builds_themed_card(qapp):
+    from desktop_notes.ui.dialogs import ConfirmDialog
+
+    dialog = ConfirmDialog(
+        None,
+        title="Delete 2 notes",
+        message="Delete the selected notes?",
+        details=["Alpha", "Beta"],
+        warning="Moved to the trash folder.",
+        confirm_text="Delete",
+    )
+    dialog.show()
+    qapp.processEvents()
+    assert dialog.card.objectName() == "dialogCard"
+    assert dialog.confirm_button.objectName() == "dangerButton"
+    dialog.close()
+    dialog.deleteLater()
+
+
 def test_notebook_close_requests_quit(qapp, paths, settings):
     store = NotebookStore(paths)
     store.ensure_welcome()
@@ -1501,7 +1658,8 @@ def test_note_list_uses_page_row_delegate(qapp, paths, settings):
     assert window.note_list.uniformItemSizes()
     assert window.note_list.spacing() == 0
     assert window.note_list.sizeHintForRow(0) == ROW_HEIGHT
-    assert window.section_tab.objectName() == "sectionTab"
+    assert window.section_names() == [""]
+    assert window.current_section() == ""
     assert window.search.objectName() == "searchBox"
     assert window.count_label.text() == "1 notes in library"
     window.shutdown()

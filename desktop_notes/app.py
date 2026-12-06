@@ -249,23 +249,44 @@ class DesktopNotesApp(QObject):
     def _register_hotkeys(self) -> None:
         if not self.hotkeys.available:
             return
-        failures: list[str] = []
         callbacks = self._hotkey_actions()
+        failures = self._register_hotkey_set(callbacks)
+        if failures:
+            logger.warning("Hotkeys busy on first try: %s", failures)
+            # A shutting-down instance may still hold the combinations for a
+            # moment, so try once more before bothering anyone.
+            QTimer.singleShot(1500, lambda: self._retry_hotkeys(failures))
+
+    def _register_hotkey_set(
+        self, callbacks: dict[str, object]
+    ) -> list[tuple[str, str]]:
+        failures: list[tuple[str, str]] = []
         for name, sequence in self.settings.hotkeys().items():
             try:
                 self.hotkeys.register(name, sequence, callbacks[name])
             except HotkeyError as exc:
-                failures.append(f"{name}: {exc}")
-        if failures:
-            logger.warning("Could not register hotkeys: %s", failures)
-            QTimer.singleShot(
-                800,
-                lambda: self._notify(
-                    tr("Some global hotkeys could not be registered:")
-                    + "\n"
-                    + "\n".join(failures)
-                ),
-            )
+                logger.info("Hotkey %s (%s) unavailable: %s", name, sequence, exc)
+                failures.append((name, sequence))
+        return failures
+
+    def _retry_hotkeys(self, failures: list[tuple[str, str]]) -> None:
+        callbacks = self._hotkey_actions()
+        still_busy: list[str] = []
+        for name, sequence in failures:
+            try:
+                self.hotkeys.register(name, sequence, callbacks[name])
+            except HotkeyError:
+                still_busy.append(sequence)
+        if not still_busy:
+            return
+        logger.warning("Hotkeys still taken: %s", still_busy)
+        self._notify(
+            tr("Some global hotkeys are used by another app:")
+            + "\n"
+            + "、".join(still_busy)
+            + "\n"
+            + tr("Pick a different combination in Settings → Hotkeys.")
+        )
 
     def _rebind_hotkeys(self, specs: dict[str, str]) -> list[str]:
         return self.hotkeys.rebind(specs, self._hotkey_actions())

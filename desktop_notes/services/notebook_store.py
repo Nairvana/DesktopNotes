@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from desktop_notes.core.serializer import (
     read_manifest,
     read_thumbnail,
     save_note,
+    update_manifest,
 )
 from desktop_notes.core.tools import Tool
 from desktop_notes.i18n import tr
@@ -40,6 +42,7 @@ class NoteSummary:
     page_height: float
     path: Path
     thumbnail: QImage | None = field(default=None, repr=False)
+    group: str = ""
     error: str = ""
 
 
@@ -67,6 +70,7 @@ class NotebookStore:
                         page_height=float(manifest.get("page_height", 1080.0)),
                         path=path,
                         thumbnail=read_thumbnail(path),
+                        group=str(manifest.get("group") or ""),
                     )
                 )
                 self._paths[note_id] = path
@@ -114,13 +118,40 @@ class NotebookStore:
 
     def delete(self, note: Note) -> None:
         path = note.path or self._paths.get(note.id)
-        if path is None or not path.exists():
+        if path is not None:
+            self.delete_file(path)
+        self._paths.pop(note.id, None)
+
+    def delete_file(self, path: Path) -> None:
+        if not path.exists():
             return
         self.paths.trash.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         target = self.paths.trash / f"{path.stem}-{stamp}.dnb"
         shutil.move(str(path), str(target))
-        self._paths.pop(note.id, None)
+        for note_id, known in list(self._paths.items()):
+            if known == path:
+                self._paths.pop(note_id, None)
+
+    # ------------------------------------------------------------------ groups
+    def groups(self) -> list[str]:
+        names = {summary.group for summary in self.list_notes() if summary.group}
+        return sorted(names, key=str.casefold)
+
+    def assign_group(self, note_ids: Iterable[str], group: str) -> int:
+        """Regroup notes without touching their modified time or ink."""
+        moved = 0
+        for note_id in note_ids:
+            path = self._paths.get(note_id) or self.paths.notebooks / f"{note_id}.dnb"
+            if not path.exists():
+                continue
+            try:
+                update_manifest(path, {"group": group})
+            except (DocumentError, OSError) as exc:
+                logger.warning("Could not regroup note %s: %s", note_id, exc)
+                continue
+            moved += 1
+        return moved
 
     def path_for(self, note_id: str) -> Path | None:
         return self._paths.get(note_id)

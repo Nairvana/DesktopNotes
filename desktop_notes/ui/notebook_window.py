@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import datetime
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -58,6 +60,7 @@ from desktop_notes.services.notebook_store import (
 )
 from desktop_notes.services.paths import AppPaths
 from desktop_notes.services.settings import AppSettings
+from desktop_notes.ui.dialogs import ask_confirmation, ask_text
 from desktop_notes.ui.help_dialog import HelpDialog
 from desktop_notes.ui.icons import app_icon, icon, pixmap
 from desktop_notes.ui.note_delegate import ROW_HEIGHT, NoteItemDelegate
@@ -95,6 +98,7 @@ class NotebookWindow(QMainWindow):
         self._dirty = False
         self._loading = False
         self._summaries: dict[str, NoteSummary] = {}
+        self._group: str = str(self.settings.get("notebook/group", "") or "")
         self._fit_to_window = True
         self._maximized = False
         self._was_minimized = False
@@ -145,16 +149,38 @@ class NotebookWindow(QMainWindow):
 
         section_strip = QFrame(library)
         section_strip.setObjectName("sectionStrip")
-        section_layout = QHBoxLayout(section_strip)
-        section_layout.setContentsMargins(0, 2, 0, 0)
-        section_layout.setSpacing(8)
-        self.section_tab = QLabel(tr("Notes"), section_strip)
-        self.section_tab.setObjectName("sectionTab")
-        section_layout.addWidget(self.section_tab, 0, Qt.AlignmentFlag.AlignBottom)
-        section_layout.addStretch(1)
+        strip_rows = QVBoxLayout(section_strip)
+        strip_rows.setContentsMargins(0, 2, 0, 0)
+        strip_rows.setSpacing(3)
+        tab_row = QHBoxLayout()
+        tab_row.setContentsMargins(0, 0, 0, 0)
+        tab_row.setSpacing(4)
+        self.section_tabs = QTabBar(section_strip)
+        self.section_tabs.setObjectName("sectionTabs")
+        self.section_tabs.setDrawBase(False)
+        self.section_tabs.setExpanding(False)
+        self.section_tabs.setUsesScrollButtons(True)
+        self.section_tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.section_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.section_tabs.customContextMenuRequested.connect(self._section_menu)
+        self.section_tabs.currentChanged.connect(self._on_section_tab)
+        tab_row.addWidget(self.section_tabs, 0)
+        self.add_section_button = QPushButton("+", section_strip)
+        self.add_section_button.setObjectName("addSectionButton")
+        self.add_section_button.setFixedSize(22, 22)
+        self.add_section_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_section_button.setToolTip(tr("New group"))
+        self.add_section_button.clicked.connect(lambda: self._new_group())
+        tab_row.addWidget(self.add_section_button, 0, Qt.AlignmentFlag.AlignBottom)
+        tab_row.addStretch(1)
+        strip_rows.addLayout(tab_row)
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(2, 0, 2, 0)
+        meta_row.addStretch(1)
         self.count_label = QLabel("", section_strip)
         self.count_label.setObjectName("noteCount")
-        section_layout.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignBottom)
+        meta_row.addWidget(self.count_label)
+        strip_rows.addLayout(meta_row)
         lib_layout.addWidget(section_strip)
 
         self.search = QLineEdit(library)
@@ -176,7 +202,9 @@ class NotebookWindow(QMainWindow):
         self.note_list.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.note_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.note_list.setItemDelegate(NoteItemDelegate(self.note_list))
+        self.note_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.note_list.currentItemChanged.connect(self._on_item_changed)
+        self.note_list.itemSelectionChanged.connect(self._on_selection_changed)
         self.note_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.note_list.customContextMenuRequested.connect(self._list_menu)
         lib_layout.addWidget(self.note_list, 1)
@@ -194,7 +222,7 @@ class NotebookWindow(QMainWindow):
         self.delete_button.setToolTip(tr("Delete note"))
         self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.delete_button.setFixedSize(34, 34)
-        self.delete_button.clicked.connect(self.delete_current)
+        self.delete_button.clicked.connect(self.delete_selected)
         actions.addWidget(self.delete_button)
         lib_layout.addLayout(actions)
 
@@ -410,7 +438,7 @@ class NotebookWindow(QMainWindow):
         self.clear_action.triggered.connect(self._clear_canvas)
         self.edit_menu.addAction(self.clear_action)
         self.delete_action = QAction(tr("Delete note"), self)
-        self.delete_action.triggered.connect(self.delete_current)
+        self.delete_action.triggered.connect(self.delete_selected)
         self.edit_menu.addAction(self.delete_action)
         self.edit_menu.addSeparator()
         search_action = QAction(tr("Search notes"), self)
@@ -486,12 +514,18 @@ class NotebookWindow(QMainWindow):
         self.note_list.clear()
         self._summaries.clear()
         notes = self.store.list_notes()
+        group = self._active_group()
+        visible = 0
         for summary in notes:
             self._summaries[summary.id] = summary
+            if summary.group != group:
+                continue
+            visible += 1
             item = QListWidgetItem(self.note_list)
             self._apply_item(item, summary)
             item.setData(Qt.ItemDataRole.UserRole, summary.id)
-        self.count_label.setText(f"{len(notes)} {tr('notes in library')}")
+        self._refresh_sections()
+        self.count_label.setText(f"{visible} {tr('notes in library')}")
         self._loading = False
 
         target = select_id
@@ -505,6 +539,186 @@ class NotebookWindow(QMainWindow):
         else:
             self._show_empty()
         self._filter_library(self.search.text())
+
+    # ------------------------------------------------------------------ groups
+    def _all_groups(self) -> list[str]:
+        """Registered groups plus any group a note still carries."""
+        names = set(self._registered_groups()) | set(self.store.groups())
+        ordered = sorted((name for name in names if name), key=str.casefold)
+        return [""] + ordered
+
+    def _registered_groups(self) -> list[str]:
+        raw = str(self.settings.get("notebook/groups", "") or "")
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return []
+        if not isinstance(items, list):
+            return []
+        return [str(name).strip() for name in items if str(name).strip()]
+
+    def _save_registered_groups(self, names: list[str]) -> None:
+        unique = list(dict.fromkeys(name for name in names if name))
+        self.settings.set("notebook/groups", json.dumps(unique, ensure_ascii=False))
+
+    def _register_group(self, name: str) -> None:
+        if name:
+            self._save_registered_groups(self._registered_groups() + [name])
+
+    def _group_label(self, name: str) -> str:
+        return name or tr("Notes")
+
+    def _active_group(self) -> str:
+        if self._group != "" and self._group not in self._all_groups():
+            self._group = ""
+        return self._group
+
+    def _switch_group(self, name: str) -> None:
+        self._flush_save()
+        self._group = name
+        self.settings.set("notebook/group", name)
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.reload_library()
+
+    def _refresh_sections(self) -> None:
+        names = self._all_groups()
+        self.section_tabs.blockSignals(True)
+        while self.section_tabs.count():
+            self.section_tabs.removeTab(0)
+        for name in names:
+            index = self.section_tabs.addTab(self._group_label(name))
+            self.section_tabs.setTabData(index, name)
+        if self._group in names:
+            self.section_tabs.setCurrentIndex(names.index(self._group))
+        self.section_tabs.blockSignals(False)
+
+    def section_names(self) -> list[str]:
+        return [str(self.section_tabs.tabData(i) or "") for i in range(self.section_tabs.count())]
+
+    def current_section(self) -> str:
+        index = self.section_tabs.currentIndex()
+        return str(self.section_tabs.tabData(index) or "") if index >= 0 else ""
+
+    def _on_section_tab(self, index: int) -> None:
+        if self._loading or index < 0:
+            return
+        name = str(self.section_tabs.tabData(index) or "")
+        if name != self._group:
+            self._switch_group(name)
+
+    def _section_menu(self, pos: object) -> None:
+        index = self.section_tabs.tabAt(pos)
+        if index < 0:
+            return
+        name = str(self.section_tabs.tabData(index) or "")
+        menu = QMenu(self)
+        rename = menu.addAction(tr("Rename group…"))
+        rename.triggered.connect(lambda: self._rename_group(name))
+        if name:
+            menu.addSeparator()
+            remove = menu.addAction(tr("Delete group"))
+            remove.triggered.connect(lambda: self._delete_group(name))
+        menu.exec_(self.section_tabs.mapToGlobal(pos))
+
+    def _new_group(self, assign: bool = False) -> None:
+        name = ask_text(
+            self,
+            title=tr("New group"),
+            message=tr("Notes will be collected under this group."),
+            placeholder=tr("Group name"),
+            confirm_text=tr("Create"),
+        )
+        if not name:
+            return
+        if name in self._all_groups():
+            self.status_label.setText(tr("That group already exists."))
+            return
+        self._register_group(name)
+        if assign and self.note_list.selectedItems():
+            self._assign_to_group(name)
+        else:
+            self._switch_group(name)
+
+    def _rename_group(self, name: str) -> None:
+        if not name:
+            return
+        new_name = ask_text(
+            self,
+            title=tr("Rename group"),
+            message=tr("All notes in this group move with the new name."),
+            text=name,
+            confirm_text=tr("Rename"),
+        )
+        if not new_name or new_name == name:
+            return
+        if new_name in self._all_groups():
+            self.status_label.setText(tr("That group already exists."))
+            return
+        ids = [summary.id for summary in self.store.list_notes() if summary.group == name]
+        self.store.assign_group(ids, new_name)
+        registered = [new_name if item == name else item for item in self._registered_groups()]
+        if name not in registered and new_name not in registered:
+            registered.append(new_name)
+        self._save_registered_groups(registered)
+        if self._group == name:
+            self._group = new_name
+            self.settings.set("notebook/group", new_name)
+        if self._note is not None and self._note.group == name:
+            self._note.group = new_name
+        self.reload_library()
+
+    def _delete_group(self, name: str) -> None:
+        if not name:
+            return
+        count = sum(1 for summary in self.store.list_notes() if summary.group == name)
+        accepted = ask_confirmation(
+            self,
+            title=tr("Delete group"),
+            message=f"{tr('Delete the group')}「{name}」?",
+            warning=f"{count} {tr('notes will move back to the default group')}",
+            confirm_text=tr("Delete group"),
+            danger=True,
+            icon_name="folder",
+        )
+        if not accepted:
+            return
+        ids = [summary.id for summary in self.store.list_notes() if summary.group == name]
+        self.store.assign_group(ids, "")
+        self._save_registered_groups(
+            [item for item in self._registered_groups() if item != name]
+        )
+        if self._group == name:
+            self._group = ""
+            self.settings.set("notebook/group", "")
+        if self._note is not None and self._note.group == name:
+            self._note.group = ""
+        self.reload_library()
+        self.status_label.setText(tr("Group deleted."))
+
+    def _assign_to_group(self, group: str) -> None:
+        ids = self.selected_ids()
+        if not ids:
+            return
+        self._flush_save()
+        moved = self.store.assign_group(ids, group)
+        if group:
+            self._register_group(group)
+        if self._note is not None and self._note.id in ids:
+            self._note.group = group
+        self.reload_library()
+        self.status_label.setText(
+            f"{tr('Appended')} {moved} {tr('notes in library')} → {self._group_label(group)}"
+        )
+
+    def selected_ids(self) -> list[str]:
+        return [
+            str(item.data(Qt.ItemDataRole.UserRole) or "")
+            for item in self.note_list.selectedItems()
+        ]
 
     def _apply_item(self, item: QListWidgetItem, summary: NoteSummary) -> None:
         item.setText(self._item_text(summary.title, summary.modified))
@@ -544,25 +758,55 @@ class NotebookWindow(QMainWindow):
         item = self.note_list.itemAt(pos)
         if item is None:
             return
-        self.note_list.setCurrentItem(item)
-        note_id = item.data(Qt.ItemDataRole.UserRole)
+        if not item.isSelected():
+            self.note_list.clearSelection()
+            self.note_list.setCurrentItem(item)
+        ids = self.selected_ids()
+        if not ids:
+            return
+        single = len(ids) == 1
         menu = QMenu(self)
-        open_action = menu.addAction(tr("Open note"))
-        open_action.triggered.connect(lambda: self.open_note(str(note_id)))
-        copy_action = menu.addAction(tr("Copy to clipboard"))
-        copy_action.triggered.connect(self.copy_current_note)
+        if single:
+            note_id = ids[0]
+            open_action = menu.addAction(tr("Open note"))
+            open_action.triggered.connect(lambda: self.open_note(note_id))
+            copy_action = menu.addAction(tr("Copy to clipboard"))
+            copy_action.triggered.connect(self.copy_current_note)
+            menu.addSeparator()
+        group_menu = menu.addMenu(tr("Append to group"))
+        for name in self._all_groups():
+            action = group_menu.addAction(self._group_label(name))
+            action.setCheckable(True)
+            action.setChecked(name == self._group)
+            action.triggered.connect(lambda _checked=False, g=name: self._assign_to_group(g))
+        group_menu.addSeparator()
+        new_group = group_menu.addAction(tr("New group…"))
+        new_group.triggered.connect(lambda: self._new_group(assign=True))
+        if self._group:
+            out = group_menu.addAction(tr("Move out of group"))
+            out.triggered.connect(lambda: self._assign_to_group(""))
         menu.addSeparator()
-        delete_action = menu.addAction(tr("Delete note"))
-        delete_action.triggered.connect(self.delete_current)
+        label = tr("Delete note") if single else f"{tr('Delete')} {len(ids)} {tr('notes in library')}"
+        delete_action = menu.addAction(label)
+        delete_action.triggered.connect(self.delete_selected)
         menu.exec_(self.note_list.viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------------ notes
     def _on_item_changed(self, current: QListWidgetItem | None, _previous: object) -> None:
         if self._loading or current is None:
             return
+        # Ctrl/Shift selection should not swap the page under the user.
+        if len(self.note_list.selectedItems()) > 1:
+            return
         note_id = str(current.data(Qt.ItemDataRole.UserRole) or "")
         if note_id:
             self.open_note(note_id)
+
+    def _on_selection_changed(self) -> None:
+        count = len(self.note_list.selectedItems())
+        self.delete_button.setEnabled(count > 0)
+        if count > 1:
+            self.status_label.setText(f"{tr('Selected')} {count} {tr('notes in library')}")
 
     def open_note(self, note_id: str) -> None:
         if self._note is not None and self._note.id == note_id:
@@ -605,32 +849,52 @@ class NotebookWindow(QMainWindow):
     def new_note(self) -> None:
         self._flush_save()
         note = self.store.create(tr("Untitled note"))
+        if self._group:
+            self.store.assign_group([note.id], self._group)
+            note.group = self._group
         self._note = None
         self._dirty = False
         self.reload_library(select_id=note.id)
         self.title_edit.setFocus()
         self.title_edit.selectAll()
 
-    def delete_current(self) -> None:
-        note = self._note
-        if note is None:
+    def delete_selected(self) -> None:
+        ids = self.selected_ids()
+        if not ids and self._note is not None:
+            ids = [self._note.id]
+        summaries = [self._summaries[i] for i in ids if i in self._summaries]
+        if not summaries:
             return
-        answer = QMessageBox.question(
+        titles = [summary.title for summary in summaries]
+        details = titles[:6]
+        if len(titles) > 6:
+            details.append(f"… +{len(titles) - 6}")
+        if len(summaries) == 1:
+            title = tr("Delete note")
+            message = tr("Delete this note?")
+        else:
+            title = f"{tr('Delete')} {len(summaries)} {tr('notes in library')}"
+            message = tr("Delete the selected notes?")
+        accepted = ask_confirmation(
             self,
-            tr("Delete note"),
-            f"{tr('Delete this note?')}\n\n{tr('This cannot be undone.')}",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            title=title,
+            message=message,
+            details=details,
+            warning=tr("Moved to the trash folder; they cannot be restored in the app."),
+            confirm_text=tr("Delete"),
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not accepted:
             return
         self._save_timer.stop()
         self._dirty = False
-        self.store.delete(note)
-        self._note = None
-        self._show_empty()
+        removed_current = self._note is not None and self._note.id in ids
+        for summary in summaries:
+            self.store.delete_file(summary.path)
+        if removed_current:
+            self._note = None
+            self._show_empty()
         self.reload_library()
-        self.status_label.setText(tr("Note moved to trash."))
+        self.status_label.setText(f"{tr('Deleted')} {len(summaries)} {tr('notes in library')}")
 
     def _show_empty(self) -> None:
         self.stack.setCurrentIndex(1)
@@ -807,7 +1071,7 @@ class NotebookWindow(QMainWindow):
             self.clear_action,
         ):
             action.setEnabled(has_note)
-        self.delete_button.setEnabled(has_note)
+        self.delete_button.setEnabled(bool(self.note_list.selectedItems()))
         self._sync_undo_actions()
 
     # ------------------------------------------------------------------ zoom & grid

@@ -22,6 +22,7 @@ class Note:
     document: Document
     page_width: float = DEFAULT_PAGE_WIDTH
     page_height: float = DEFAULT_PAGE_HEIGHT
+    group: str = ""
     path: Path | None = None
     thumbnail: QImage | None = field(default=None, repr=False)
     background: QImage | None = field(default=None, repr=False)

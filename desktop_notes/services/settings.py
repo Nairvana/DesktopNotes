@@ -35,6 +35,8 @@ DEFAULTS: dict[str, Any] = {
     "notebook/geometry": QByteArray(),
     "notebook/splitter": QByteArray(),
     "notebook/last_id": "",
+    "notebook/group": "",
+    "notebook/groups": "",
     "editor/zoom": 1.0,
     "editor/dot_grid": True,
     "export/last_dir": "",

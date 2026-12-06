@@ -5,6 +5,35 @@ All notable changes to Desktop Notes are documented here. The format follows
 semantic-looking version numbers while the application is distributed as
 freeware.
 
+## [Unreleased]
+
+### Added
+
+- The note library supports multi-selection: `Ctrl` + click adds notes, `Shift`
+  + click selects a range, and the delete button or context menu removes every
+  selected note at once. The open page stays put while selecting, and the
+  status bar shows how many notes are selected.
+- Notes can be grouped: the sidebar shows `QTabBar` section tabs (the default
+  group is the existing library), `+` creates a group, and *Append to group*
+  moves the selected notes into a group without touching their ink or modified
+  time. Group tabs can be renamed or deleted (their notes fall back to the
+  default group); the active group is remembered across restarts.
+
+### Changed
+
+- Routine annotation feedback (selection saved, click-through toggled, export
+  failures, ...) now slides out of the annotation toolbar as a strip that
+  matches the toolbar height, grows towards the screen centre (quadrants 1/2
+  draw left, 3/4 draw right, docked taskbars are avoided) and fades
+  after about 1.3 s, instead of firing a Windows tray notification for every
+  step; tray notifications are reserved for rare startup or settings messages.
+- When a global hotkey is already held by another app, startup retries once and
+  then reports which combination is taken and where to rebind it, instead of
+  dumping the raw Win32 error.
+- The delete confirmation is now a themed frameless card (danger badge, note
+  title list, trash warning, danger button) instead of the native message box,
+  so it matches the light and dark themes.
+
 ## [2.0.20] - 2026-11-28
 
 ### Changed

@@ -179,6 +179,7 @@ def save_note(note: Note, path: Path, thumbnail: QImage | None = None) -> None:
         "modified": note.modified.isoformat(),
         "page_width": note.page_width,
         "page_height": note.page_height,
+        "group": note.group,
         "has_background": note.background is not None and not note.background.isNull(),
     }
     document = document_to_dict(note.document)
@@ -230,6 +231,37 @@ def read_manifest(path: Path) -> dict[str, Any]:
         raise DocumentError(f"Could not open note: {path.name}") from exc
 
 
+def update_manifest(path: Path, updates: dict[str, Any]) -> None:
+    """Rewrite selected manifest keys without touching the document or dates."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            _check_zip_members(archive)
+            members = {name: archive.read(name) for name in archive.namelist()}
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise DocumentError(f"Could not open note: {path.name}") from exc
+    manifest = json.loads(members[MANIFEST_NAME].decode("utf-8"))
+    if not isinstance(manifest, dict):
+        raise DocumentError(f"Note contains invalid {MANIFEST_NAME}")
+    manifest.update(updates)
+    members[MANIFEST_NAME] = json.dumps(
+        manifest, ensure_ascii=False, indent=2
+    ).encode("utf-8")
+
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{path.stem}-", suffix=".tmp", dir=str(path.parent)
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+        os.replace(temp_path, path)
+    finally:
+        with contextlib.suppress(OSError):
+            temp_path.unlink(missing_ok=True)
+
+
 def read_thumbnail(path: Path) -> QImage | None:
     try:
         with zipfile.ZipFile(path) as archive:
@@ -279,6 +311,7 @@ def load_note(path: Path) -> Note:
         document=document,
         page_width=width,
         page_height=height,
+        group=str(manifest.get("group") or ""),
         path=path,
         thumbnail=thumbnail,
         background=background,

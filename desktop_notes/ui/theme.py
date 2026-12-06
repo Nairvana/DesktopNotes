@@ -38,6 +38,8 @@ LIGHT_COLORS = {
     "accent_text": "#FFFFFF",
     "selection": "#F0E6F7",
     "danger": "#C42B1C",
+    "danger_hover": "#A82215",
+    "danger_text": "#FFFFFF",
 }
 
 DARK_COLORS = {
@@ -54,6 +56,8 @@ DARK_COLORS = {
     "accent_text": "#1B1A19",
     "selection": "#3D2B4F",
     "danger": "#F1707B",
+    "danger_hover": "#F58A93",
+    "danger_text": "#1B1A19",
 }
 
 
@@ -310,15 +314,36 @@ def _app_qss(colors: dict[str, str]) -> str:
         border-right: 1px solid {colors['border']};
     }}
     QFrame#sectionStrip {{ background: transparent; border: none; }}
-    QLabel#sectionTab {{
+    QTabBar#sectionTabs {{ background: transparent; }}
+    QTabBar#sectionTabs::tab {{
+        background: transparent;
+        border: none;
+        border-top-left-radius: 5px;
+        border-top-right-radius: 5px;
+        padding: 5px 12px;
+        margin-right: 2px;
+        color: {colors['muted']};
+    }}
+    QTabBar#sectionTabs::tab:hover {{ background-color: {colors['button_hover']}; }}
+    QTabBar#sectionTabs::tab:selected {{
         background-color: {colors['accent']};
         color: {colors['accent_text']};
-        border-top-left-radius: 4px;
-        border-top-right-radius: 4px;
-        padding: 5px 14px;
-        font-size: 12px;
         font-weight: 600;
     }}
+    QTabBar#sectionTabs QToolButton {{
+        background: transparent;
+        border: none;
+        color: {colors['muted']};
+    }}
+    QPushButton#addSectionButton {{
+        background: transparent;
+        border: none;
+        border-radius: 4px;
+        color: {colors['muted']};
+        font-size: 15px;
+        padding: 0;
+    }}
+    QPushButton#addSectionButton:hover {{ background-color: {colors['button_hover']}; }}
     QLabel#noteCount {{
         color: {colors['muted']};
         font-size: 11px;
@@ -398,6 +423,45 @@ def _app_qss(colors: dict[str, str]) -> str:
         padding: 4px;
     }}
     QPushButton#deletePageButton:hover {{ background-color: {colors['button_hover']}; }}
+    QFrame#dialogCard {{
+        background-color: {colors['window']};
+        border: 1px solid {colors['border']};
+        border-radius: 12px;
+    }}
+    QFrame#dialogBadge_accent {{ background-color: {colors['accent']}; border-radius: 18px; }}
+    QFrame#dialogBadge_danger {{ background-color: {colors['danger']}; border-radius: 18px; }}
+    QLabel#dialogTitle {{ font-size: 15px; font-weight: 600; }}
+    QLabel#dialogBody {{ font-size: 12px; }}
+    QFrame#dialogDetails {{
+        background-color: {colors['alt']};
+        border: 1px solid {colors['border']};
+        border-radius: 7px;
+    }}
+    QLabel#dialogDetail {{ color: {colors['muted']}; font-size: 11px; }}
+    QLabel#dialogWarning {{ color: {colors['danger']}; font-size: 11px; }}
+    QPushButton#dialogCancel, QPushButton#dialogPrimary, QPushButton#dangerButton {{
+        border-radius: 6px;
+        padding: 7px 18px;
+        min-width: 64px;
+    }}
+    QPushButton#dialogCancel {{
+        background-color: {colors['button']};
+        border: 1px solid {colors['border']};
+    }}
+    QPushButton#dialogCancel:hover {{ background-color: {colors['button_hover']}; }}
+    QPushButton#dialogPrimary {{
+        background-color: {colors['accent']};
+        color: {colors['accent_text']};
+        border: 1px solid transparent;
+        font-weight: 600;
+    }}
+    QPushButton#dangerButton {{
+        background-color: {colors['danger']};
+        color: {colors['danger_text']};
+        border: 1px solid transparent;
+        font-weight: 600;
+    }}
+    QPushButton#dangerButton:hover {{ background-color: {colors['danger_hover']}; }}
     """
 
 

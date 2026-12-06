@@ -38,8 +38,8 @@
 | `core/rendering.py` | 单条笔迹的绘制（画笔、荧光笔、形状、文字、激光）、激光配色、橡皮擦 `CompositionMode_Clear`；`dark_ink` 在深色纸面上提亮墨迹并保留色相与透明度 |
 | `core/geometry.py` | 形状几何计算（箭头、椭圆、矩形规范化、命中区域）与 Catmull-Rom 平滑曲线 |
 | `core/history.py` | `QUndoStack` 命令：`AddStrokeCommand`、`ClearCommand`、`EraseStrokesCommand`，200 步上限 |
-| `core/note.py` | `Note` 数据对象（id、标题、时间、路径、缩略图、背景截图、文档） |
-| `core/serializer.py` | `.dnb` 写入/读取：manifest + document + thumbnail + 可选 background；原子替换、zip 路径与大小校验、schema 版本检查 |
+| `core/note.py` | `Note` 数据对象（id、标题、时间、分组、路径、缩略图、背景截图、文档） |
+| `core/serializer.py` | `.dnb` 写入/读取：manifest + document + thumbnail + 可选 background；`update_manifest` 只改写 manifest 键（改分组不动笔迹与日期）；原子替换、zip 路径与大小校验、schema 版本检查 |
 | `services/notebook_store.py` | 笔记库：创建/加载/保存/删除（回收站）、欢迎笔记、排序、缩略图生成 |
 | `services/settings.py` | `QSettings`（INI）强类型封装，默认值集中定义 |
 | `services/paths.py` | 安装版/便携版/测试数据目录、自定义数据目录的引导记录与迁移、`bundled_root()` |
@@ -57,10 +57,12 @@
 | `ui/toolbar_items.py` | 标注工具栏组件注册表（键、图标、分组、默认顺序）与 JSON 序列化；`None`/空串回退默认，显式 `[]` 表示空序列 |
 | `ui/tool_panel.py` | 工具栏全部按钮与弹出面板（颜色、笔粗、选区）；按可配置顺序重建布局（隐藏被移除组件、分组分隔线；当前工具不在序列中时在末尾显示该按钮作为选中提示）；显示时从控制器强制同步选中态，工具/颜色变化整面板重绘，整笔橡皮擦带圆点标记 |
 | `ui/flow_layout.py` | 按可用宽度换行的 `FlowLayout`；支持行内按剩余宽度均匀分布间距（`justify`），行首/行尾自动隐藏分隔线，宽度变化时驱动高度与按钮位置 |
-| `ui/notebook_window.py` | 笔记本主窗口、库列表、自动保存、菜单、快捷键、右键复制、导出；获得激活或从任务栏还原时发出 `activated`，供 `app.py` 挂起桌面标注 |
+| `ui/notebook_window.py` | 笔记本主窗口、库列表（ExtendedSelection：`Ctrl` 多选 / `Shift` 连选、批量删除）、分区标签（`QTabBar`，追加到分组/重命名/删除）、自动保存、菜单、快捷键、右键复制、导出；获得激活或从任务栏还原时发出 `activated`，供 `app.py` 挂起桌面标注 |
 | `ui/note_delegate.py` | OneNote 风格页面行绘制：标题、修改时间、缩略图、悬停与紫色选中条；深色主题下缩略图自动压暗 |
 | `ui/page_canvas.py` | 笔记画布（浅色/深色纸面、点阵、缩放、平移滚轮）与编辑器工具栏；手动缩放 20%–150%，按窗口自适应铺满以“一对边贴住编辑区边界”为判据（不设百分比上限）；深色模式通过显示映射提亮墨迹，带截图底图的笔记保持原始配色 |
 | `ui/settings_dialog.py` | 常规/工具栏/快捷键/关于四个页签、自启、数据目录选择与迁移、许可入口；工具栏页以自定义 MIME 拖放维护待选与序列两份列表，接受时写回 `annotation/toolbar_order` |
+| `ui/hint.py` | 标注过程中的瞬时提示条：从工具栏侧边滑出（象限 1/2 在右半屏向左、3/4 在左半屏向右，避让停靠的任务栏），高度跟随工具栏，约 1.3 秒后淡出，替代逐条托盘通知 |
+| `ui/dialogs.py` | 自绘无边框弹窗（删除确认、分组命名/重命名）：圆角卡片、投影、危险色按钮，跟随浅/深色主题；原生标题栏无法适配深色 |
 | `ui/help_dialog.py` | 快捷使用帮助：当前全局热键、标注工具键、鼠标/滚轮操作与笔记本快捷键 |
 | `ui/theme.py` | OneNote 风格的紫色强调色与暖灰中性色；浅色/深色 QSS、调色板与图标刷新 |
 | `ui/tray.py` | 托盘图标与菜单 |
