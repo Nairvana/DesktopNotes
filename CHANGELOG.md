@@ -5,7 +5,7 @@ All notable changes to Desktop Notes are documented here. The format follows
 semantic-looking version numbers while the application is distributed as
 freeware.
 
-## [Unreleased]
+## [2.0.21] - 2026-12-07
 
 ### Added
 

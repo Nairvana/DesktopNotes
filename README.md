@@ -180,4 +180,4 @@ Desktop Notes 为闭源免费软件：可免费用于个人与商业环境，但
 
 ---
 
-**Version 2.0.20** · Windows 10/11 x64 · Python + PySide6
+**Version 2.0.21** · Windows 10/11 x64 · Python + PySide6
